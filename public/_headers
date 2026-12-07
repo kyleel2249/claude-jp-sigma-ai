@@ -4,3 +4,9 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   Strict-Transport-Security: max-age=31536000
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com; frame-ancestors 'none'
+
+/version.json
+  Cache-Control: no-store
+
+/index.html
+  Cache-Control: no-cache

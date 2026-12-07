@@ -23,3 +23,6 @@ npm test && npm run build
 Tested: key pool, rotation, fallback, error paths, Gemini parsing (unit tests with mocked fetch). Not tested: live provider calls, Firebase auth, deployed Functions, APK build. These need real keys and accounts.
 
 Known dev-only advisories (test runner, Capacitor CLI) are not shipped in the app; CI audits runtime dependencies only.
+
+## Updates
+Each build writes `/version.json` (the commit SHA on Cloudflare). The app checks it on load, every 5 minutes and when the tab regains focus, and shows an "Update now" banner when a newer deployment exists. "Check for updates" runs the check on demand. The Android app loads the live site (`server.url` in `capacitor.config.ts`), so a Cloudflare deploy updates installed APKs too; native changes (Gradle, plugins, permissions, app ID) still need a new APK build. Trade-off: the APK needs an internet connection to open.

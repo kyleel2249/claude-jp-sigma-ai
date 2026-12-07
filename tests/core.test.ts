@@ -62,3 +62,14 @@ describe("tokens and cache", () => {
     expect(b.system[0].cache_control.type).toBe("ephemeral");
   });
 });
+
+import { checkForUpdate } from "../src/ui/update";
+describe("checkForUpdate", () => {
+  const f = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  it("detects a newer deployment", async () => expect(await checkForUpdate("a", "", f({ id: "b" }))).toBe(true));
+  it("reports current when ids match", async () => expect(await checkForUpdate("a", "", f({ id: "a" }))).toBe(false));
+  it("throws on failed or malformed responses", async () => {
+    await expect(checkForUpdate("a", "", f({}, 404))).rejects.toThrow();
+    await expect(checkForUpdate("a", "", f({}))).rejects.toThrow();
+  });
+});

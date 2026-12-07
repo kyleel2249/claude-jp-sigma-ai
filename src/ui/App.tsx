@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from "firebase/auth";
 import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from "firebase/firestore";
 import { auth, configured, db } from "./firebase";
+import { useUpdate } from "./update";
 
 const AGENTS = ["pipeline", "planner", "researcher", "coder", "reviewer"] as const;
 type Tab = "run" | "keys" | "usage";
@@ -24,6 +25,7 @@ export function App() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const upd = useUpdate();
 
   useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
   useEffect(() => { if (user && tab === "keys") void loadKeys(); if (user && tab === "usage") void loadUsage(); }, [user, tab]);
@@ -73,7 +75,8 @@ export function App() {
   return (
     <main>
       <header className="row between"><h1>Sigma console</h1><button className="ghost" onClick={() => signOut(auth!)}>Sign out</button></header>
-      <nav className="row" aria-label="Sections">{(["run", "keys", "usage"] as Tab[]).map((t) => <button key={t} aria-current={tab === t} className={tab === t ? "chip on" : "chip"} onClick={() => { setErr(""); setTab(t); }}>{t === "run" ? "Chat" : t === "keys" ? "Keys" : "Usage"}</button>)}</nav>
+      {upd.state === "available" && <div className="banner" role="status"><span>A new version is available.</span><button onClick={upd.apply}>Update now</button></div>}
+      <nav className="row" aria-label="Sections">{(["run", "keys", "usage"] as Tab[]).map((t) => <button key={t} aria-current={tab === t} className={tab === t ? "chip on" : "chip"} onClick={() => { setErr(""); setTab(t); }}>{t === "run" ? "Chat" : t === "keys" ? "Keys" : "Usage"}</button>)}<button className="ghost" onClick={() => upd.check(true)} disabled={upd.state === "checking"}>{upd.state === "checking" ? "Checking…" : upd.state === "current" ? "Up to date" : upd.state === "error" ? "Check failed, retry" : "Check for updates"}</button></nav>
       {err && <p role="alert" className="err">{err}</p>}
       {tab === "run" && <>
         <div className="chips" role="radiogroup" aria-label="Agent">

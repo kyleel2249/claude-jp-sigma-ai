@@ -13,3 +13,5 @@ button{cursor:pointer}button:focus-visible,input:focus-visible,textarea:focus-vi
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.card{display:grid;gap:2px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px}
 .mut{color:var(--mut);font-size:13px}.ok{color:#3b6d11;font-size:13px}.warn{color:#854f0b;font-size:13px}
 @media (prefers-color-scheme:dark){.ok{color:#97c459}.warn{color:#ef9f27}}
+.banner{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--acc);border-radius:8px;padding:8px 12px;font-size:14px}
+nav.row{flex-wrap:wrap}
