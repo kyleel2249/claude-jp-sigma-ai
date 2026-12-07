@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "580453931511",
+    "project_id": "jp-sigma-ai",
+    "storage_bucket": "jp-sigma-ai.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:580453931511:android:f256bef1fa04b0371a36f2",
+        "android_client_info": {
+          "package_name": "com.jpsigma.ai"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDwE7qdHSHjNSiVEkIy1tCbAkKVv11V7IY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
