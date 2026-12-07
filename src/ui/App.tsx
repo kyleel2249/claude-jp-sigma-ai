@@ -70,6 +70,7 @@ export function App() {
   const [answer, setAnswer] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
   const [fromCache, setFromCache] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [provs, setProvs] = useState<Prov[]>([]);
   const [provErr, setProvErr] = useState("");
   const [runs, setRuns] = useState<Run[]>([]);
@@ -114,10 +115,10 @@ export function App() {
   }
   async function run() {
     if (!task.trim()) { setErr("Enter a task"); return; }
-    setBusy(true); setErr(""); setAnswer(""); setSteps([]);
+    setBusy(true); setErr(""); setAnswer(""); setSteps([]); setWarnings([]);
     try {
       const d = await authed("/api/chat", { method: "POST", body: JSON.stringify({ task, agent }) });
-      setAnswer(d.answer); setSteps(d.steps); setFromCache(Boolean(d.cached));
+      setAnswer(d.answer); setSteps(d.steps); setFromCache(Boolean(d.cached)); setWarnings(d.warnings ?? []);
       const sum = (f: (t: Tokens) => number) => (d.steps as Step[]).reduce((n, s) => n + f(s.result.tokens), 0);
       await addDoc(collection(db!, "users", user!.uid, "runs"), { at: serverTimestamp(), agent, input: d.cached ? 0 : sum((t) => t.input), output: d.cached ? 0 : sum((t) => t.output), cached: d.cached ? 0 : sum((t) => t.cached), saved: d.cached ? d.savedTokens : 0 }).catch(() => undefined);
       void loadUsage(true);
@@ -203,8 +204,8 @@ export function App() {
               {AGENT_DEFS.map((a) => (
                 <div className="agent" key={a.id}>
                   <Bot size={18} />
-                  <div className="grow"><b>{a.name}</b><small>{ROLE[a.id] ?? a.id} · {a.chain.map((c) => c.provider).join(" → ")}{IN_PIPELINE.includes(a.id) ? " · in pipeline" : ""}</small></div>
-                  <i>Ready</i>
+                  <div className="grow"><b>{a.name}</b><small>{ROLE[a.id] ?? a.id} · {a.chain.map((c) => c.provider).join(" → ")} → any ready provider{IN_PIPELINE.includes(a.id) ? " · in pipeline" : ""}</small></div>
+                  <i>{provs.length === 0 ? "Unknown" : provs.some((p) => p.available > 0) ? "Ready" : "No keys"}</i>
                 </div>
               ))}
               <h2 className="gap"><Clock size={17} /> Recent runs</h2>
@@ -225,6 +226,7 @@ export function App() {
               <button className="send" disabled={busy || !task.trim()} onClick={run}>{busy ? "Working…" : "Run task"} <Send size={16} /></button>
               <label>Workflow output</label>
               <pre className="answer" aria-live="polite">{answer || (busy ? "Agents are working…" : "Results appear here.")}</pre>
+              {warnings.length > 0 && <ul className="steps warn" role="status">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
               {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.provider} key {s.result.keyIndex + 1}, {s.result.tokens.input + s.result.tokens.output} tokens{s.result.tokens.cached ? `, ${s.result.tokens.cached} from provider cache` : ""}</li>)}{fromCache && <li>Served from response cache, no provider calls</li>}</ul>}
             </article>
           </section>

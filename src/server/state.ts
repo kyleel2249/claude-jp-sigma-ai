@@ -9,8 +9,10 @@ export const projectId = (env: Env) => env.FIREBASE_PROJECT_ID?.trim() || DEFAUL
 const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
 let pools: Partial<Record<ProviderId, KeyPool>> | undefined;
 const hits = new Map<string, { n: number; t: number }>();
-export const cache = new ResponseCache<{ answer: string; steps: unknown[]; tokens: number }>();
+export const cache = new ResponseCache<{ answer: string; steps: unknown[]; warnings: string[]; tokens: number }>();
 export const getPools = (env: Env) => (pools ??= poolsFromEnv(env as Record<string, string | undefined>));
+/** Set OPENROUTER_FREE_FALLBACK=off to keep prompts away from free-model hosts. */
+export const runOptions = (env: Env) => ({ freeFallback: String(env.OPENROUTER_FREE_FALLBACK ?? "").trim().toLowerCase() !== "off" });
 export const getModels = (env: Env) => modelOverridesFromEnv(env as Record<string, string | undefined>);
 export const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 export async function authenticate(request: Request, env: Env): Promise<string | null> {

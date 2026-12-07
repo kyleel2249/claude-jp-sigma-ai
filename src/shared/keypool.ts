@@ -24,11 +24,17 @@ const ENV_NAMES: Record<ProviderId, string> = {
   grok: "XAI_API_KEYS", perplexity: "PERPLEXITY_API_KEYS", openrouter: "OPENROUTER_API_KEYS",
 };
 export const ALL_PROVIDERS = Object.keys(ENV_NAMES) as ProviderId[];
-export const parseKeys = (raw?: string) => (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+/** Other common spellings, so a key saved as e.g. ANTHROPIC_API_KEY is not silently ignored. */
+const ENV_ALIASES: Record<ProviderId, string[]> = {
+  claude: ["ANTHROPIC_API_KEY", "CLAUDE_API_KEYS", "CLAUDE_API_KEY"], openai: ["OPENAI_API_KEY"],
+  gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEYS", "GOOGLE_API_KEY"], grok: ["XAI_API_KEY", "GROK_API_KEYS", "GROK_API_KEY"],
+  perplexity: ["PERPLEXITY_API_KEY"], openrouter: ["OPENROUTER_API_KEY"],
+};
+export const parseKeys = (raw?: string) => (raw ?? "").split(/[,\n]/).map((s) => s.trim().replace(/^["']|["']$/g, "").trim()).filter(Boolean);
 export function poolsFromEnv(env: Record<string, string | undefined>): Partial<Record<ProviderId, KeyPool>> {
   const out: Partial<Record<ProviderId, KeyPool>> = {};
   for (const [p, name] of Object.entries(ENV_NAMES) as [ProviderId, string][]) {
-    const keys = parseKeys(env[name]);
+    const keys = [...new Set([name, ...ENV_ALIASES[p]].flatMap((n) => parseKeys(env[n])))];
     if (keys.length) out[p] = new KeyPool(keys);
   }
   return out;

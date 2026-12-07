@@ -12,6 +12,18 @@ Multi-agent AI console routing tasks across Claude, OpenAI, Gemini, Grok, Perple
 ## Pipeline
 Planner -> Researcher -> Coder (for implementation / software tasks) -> Reviewer. Research-only requests avoid unnecessary coding cost. The Reviewer is an independent quality gate. Research prompts prohibit fabricated sources; actual citation verification depends on the selected provider's live-search capability.
 
+## Provider routing
+Each agent tries its preferred providers, then every other provider that has a key, then OpenRouter's free router (`openrouter/free`). One working key from any provider is enough to run the whole pipeline.
+
+| Error in the app | Meaning | What to do |
+|---|---|---|
+| `no keys configured` | No key variable for that provider | Add e.g. `ANTHROPIC_API_KEYS` as a Pages secret and redeploy (harmless if another provider works) |
+| `402` | Account has no credit, or the key hit its spending limit | Add credit or raise the limit. A 402 is retried with a smaller output cap, then the free router. A negative OpenRouter balance also blocks free models |
+| `401` / `403` | Key rejected | Replace the key |
+| `429` | Rate or quota limit | Wait, or add more keys |
+
+Free hosts may log prompts; set `OPENROUTER_FREE_FALLBACK=off` to disable that step. If a stage after the planner fails, finished work is returned with a warning. Upstream error reasons appear in Cloudflare logs as `provider_error` (keys removed).
+
 ## Run and validate
 ```sh
 npm ci
@@ -29,7 +41,7 @@ npm run build
 5. Android: run `npm run cap:sync`. Production signing requires your own keystore and secrets; the repository does not contain signing credentials.
 
 ## Provider resilience and cost controls
-Upstream requests have a 25-second timeout, provider errors are sanitized, and invalid/empty JSON responses trigger fallback. Token counts use provider-reported usage when available. Character-based token estimates are approximate and must not be used as billing guarantees. Configure provider-side spending caps; per-user monthly budget enforcement and exact billing reconciliation still require a persistent usage ledger and provider billing integration.
+Upstream requests have a 90-second timeout, provider errors are sanitized, and invalid/empty JSON responses trigger fallback. Token counts use provider-reported usage when available. Character-based token estimates are approximate and must not be used as billing guarantees. Configure provider-side spending caps; per-user monthly budget enforcement and exact billing reconciliation still require a persistent usage ledger and provider billing integration.
 
 ## Branding
 `public/favicon.svg` and the PWA manifest carry the Sigma mark. Run `python3 scripts/generate-brand-assets.py` (requires Pillow) to regenerate PNG/ICO and Android launcher/splash resources. Commit generated raster resources when preparing a new APK.
