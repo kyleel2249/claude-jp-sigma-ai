@@ -16,6 +16,9 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: android-actions/setup-android@v3
+      - name: Write google-services.json (optional secret)
+        env: { GSJ: "${{ secrets.GOOGLE_SERVICES_JSON }}" }
+        run: if [ -n "$GSJ" ]; then printf '%s' "$GSJ" > android/app/google-services.json; fi
       - run: npm install
       - run: npm run cap:sync
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug

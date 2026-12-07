@@ -6,3 +6,4 @@ dist
 android/app/build
 *.keystore
 .wrangler
+android/app/google-services.json
