@@ -1,40 +1,34 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { AGENTS, runAgent, runPipeline } from "../../src/shared/orchestrator";
-import { poolsFromEnv } from "../../src/shared/keypool";
+import { authenticate, cache, Env, getPools, json, rateLimited } from "../../src/server/state";
 
-interface Env { FIREBASE_PROJECT_ID: string; [k: string]: string | undefined }
-const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
-const hits = new Map<string, { n: number; t: number }>();
-const pools = new Map<string, ReturnType<typeof poolsFromEnv>>();
-const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
+type Result = { answer: string; steps: { agent: string; result: { tokens: { input: number; output: number } } }[] };
+const total = (r: Result) => r.steps.reduce((n, s) => n + s.result.tokens.input + s.result.tokens.output, 0);
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const token = request.headers.get("authorization")?.replace(/^Bearer /, "");
-  if (!token) return json({ error: "Sign in required" }, 401);
-  let uid: string;
-  try {
-    const { payload } = await jwtVerify(token, JWKS, { issuer: `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`, audience: env.FIREBASE_PROJECT_ID });
-    uid = String(payload.sub);
-  } catch { return json({ error: "Invalid session" }, 401); }
-
-  const now = Date.now();
-  const h = hits.get(uid);
-  if (h && now - h.t < 60_000) { if (++h.n > 20) return json({ error: "Too many requests. Try again shortly." }, 429); }
-  else hits.set(uid, { n: 1, t: now });
+  const uid = await authenticate(request, env);
+  if (!uid) return json({ error: "Sign in required" }, 401);
+  if (rateLimited(uid)) return json({ error: "Too many requests. Try again shortly." }, 429);
 
   const body = (await request.json().catch(() => null)) as { task?: string; agent?: string } | null;
   const task = body?.task?.trim();
   if (!task || task.length > 8000) return json({ error: "Enter a task up to 8,000 characters" }, 400);
-  if (!pools.has("env")) pools.set("env", poolsFromEnv(env as Record<string, string | undefined>));
-  const p = pools.get("env")!;
+  const agentId = body?.agent ?? "pipeline";
+  if (agentId !== "pipeline" && !AGENTS.some((a) => a.id === agentId)) return json({ error: "Unknown agent" }, 400);
+
+  const key = `${uid}|${agentId}|${task}`;
+  const hit = cache.get(key);
+  if (hit) return json({ answer: hit.answer, steps: hit.steps, cached: true, savedTokens: hit.tokens });
+
   try {
-    if (body?.agent && body.agent !== "pipeline") {
-      const agent = AGENTS.find((a) => a.id === body.agent);
-      if (!agent) return json({ error: "Unknown agent" }, 400);
-      const r = await runAgent(agent, [{ role: "user", content: task }], p);
-      return json({ answer: r.text, steps: [{ agent: agent.id, result: r }] });
+    const pools = getPools(env);
+    let out: Result;
+    if (agentId === "pipeline") out = await runPipeline(task, pools);
+    else {
+      const r = await runAgent(AGENTS.find((a) => a.id === agentId)!, [{ role: "user", content: task }], pools);
+      out = { answer: r.text, steps: [{ agent: agentId, result: r }] };
     }
-    return json(await runPipeline(task, p));
+    cache.set(key, { answer: out.answer, steps: out.steps, tokens: total(out) });
+    return json({ ...out, cached: false });
   } catch (e) {
     console.error(JSON.stringify({ evt: "agent_failure", uid, msg: (e as Error).message }));
     return json({ error: "The agents couldn't complete that request. Try again." }, 502);

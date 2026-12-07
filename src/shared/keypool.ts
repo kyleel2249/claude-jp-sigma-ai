@@ -15,6 +15,7 @@ export class KeyPool {
     }
     return null;
   }
+  status() { return { size: this.size, available: this.available() }; }
   cooldown(index: number, ms: number) { this.coolUntil[index] = this.now() + ms; }
 }
 
@@ -22,6 +23,7 @@ const ENV_NAMES: Record<ProviderId, string> = {
   claude: "ANTHROPIC_API_KEYS", openai: "OPENAI_API_KEYS", gemini: "GEMINI_API_KEYS",
   grok: "XAI_API_KEYS", perplexity: "PERPLEXITY_API_KEYS", openrouter: "OPENROUTER_API_KEYS",
 };
+export const ALL_PROVIDERS = Object.keys(ENV_NAMES) as ProviderId[];
 export const parseKeys = (raw?: string) => (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 export function poolsFromEnv(env: Record<string, string | undefined>): Partial<Record<ProviderId, KeyPool>> {
   const out: Partial<Record<ProviderId, KeyPool>> = {};

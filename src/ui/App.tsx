@@ -1,22 +1,45 @@
 import { useEffect, useState } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from "firebase/auth";
-import { auth, configured } from "./firebase";
+import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from "firebase/firestore";
+import { auth, configured, db } from "./firebase";
 
 const AGENTS = ["pipeline", "planner", "researcher", "coder", "reviewer"] as const;
-interface Step { agent: string; result: { provider: string; keyIndex: number; model: string; tokens: { input: number; output: number } } }
+type Tab = "run" | "keys" | "usage";
+interface Tokens { input: number; output: number; cached: number }
+interface Step { agent: string; result: { provider: string; keyIndex: number; model: string; tokens: Tokens } }
+interface Prov { provider: string; configured: boolean; size: number; available: number }
+interface Run { agent: string; input: number; output: number; cached: number; saved: number }
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
+  const [tab, setTab] = useState<Tab>("run");
   const [email, setEmail] = useState("");
   const [pw, setPw] = useState("");
   const [agent, setAgent] = useState<(typeof AGENTS)[number]>("pipeline");
   const [task, setTask] = useState("");
   const [answer, setAnswer] = useState("");
   const [steps, setSteps] = useState<Step[]>([]);
+  const [fromCache, setFromCache] = useState(false);
+  const [provs, setProvs] = useState<Prov[]>([]);
+  const [runs, setRuns] = useState<Run[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
+  useEffect(() => { if (user && tab === "keys") void loadKeys(); if (user && tab === "usage") void loadUsage(); }, [user, tab]);
+
+  const authed = async (path: string, init?: RequestInit) => {
+    const res = await fetch(path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
+    const data = (await res.json()) as any;
+    if (!res.ok) throw new Error(data.error ?? "Request failed");
+    return data;
+  };
+  async function loadKeys() { setErr(""); try { setProvs((await authed("/api/status")).providers); } catch (e) { setErr((e as Error).message); } }
+  async function loadUsage() {
+    setErr("");
+    try { const snap = await getDocs(query(collection(db!, "users", user!.uid, "runs"), orderBy("at", "desc"), limit(50))); setRuns(snap.docs.map((d) => d.data() as Run)); }
+    catch { setErr("Couldn't load usage. Try again."); }
+  }
 
   if (!configured || !auth) return <main><h1>Sigma console</h1><p role="alert">Firebase isn't configured. Copy .env.example to .env and set the VITE_FIREBASE_* values.</p></main>;
 
@@ -29,10 +52,10 @@ export function App() {
     if (!task.trim()) { setErr("Enter a task"); return; }
     setBusy(true); setErr(""); setAnswer(""); setSteps([]);
     try {
-      const res = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` }, body: JSON.stringify({ task, agent }) });
-      const data = (await res.json()) as { answer: string; steps: Step[]; error?: string };
-      if (!res.ok) throw new Error(data.error ?? "Request failed");
-      setAnswer(data.answer); setSteps(data.steps);
+      const d = await authed("/api/chat", { method: "POST", body: JSON.stringify({ task, agent }) });
+      setAnswer(d.answer); setSteps(d.steps); setFromCache(Boolean(d.cached));
+      const sum = (f: (t: Tokens) => number) => (d.steps as Step[]).reduce((n, s) => n + f(s.result.tokens), 0);
+      await addDoc(collection(db!, "users", user!.uid, "runs"), { at: serverTimestamp(), agent, input: d.cached ? 0 : sum((t) => t.input), output: d.cached ? 0 : sum((t) => t.output), cached: d.cached ? 0 : sum((t) => t.cached), saved: d.cached ? d.savedTokens : 0 }).catch(() => undefined);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -46,17 +69,26 @@ export function App() {
     </main>
   );
 
+  const tot = runs.reduce((a, r) => ({ input: a.input + r.input, output: a.output + r.output, cached: a.cached + r.cached, saved: a.saved + r.saved }), { input: 0, output: 0, cached: 0, saved: 0 });
   return (
     <main>
       <header className="row between"><h1>Sigma console</h1><button className="ghost" onClick={() => signOut(auth!)}>Sign out</button></header>
-      <div className="chips" role="radiogroup" aria-label="Agent">
-        {AGENTS.map((a) => <button key={a} role="radio" aria-checked={agent === a} className={agent === a ? "chip on" : "chip"} onClick={() => setAgent(a)}>{a}</button>)}
-      </div>
-      <label>Task<textarea rows={4} value={task} onChange={(e) => setTask(e.target.value)} placeholder="Compare three vector databases" /></label>
+      <nav className="row" aria-label="Sections">{(["run", "keys", "usage"] as Tab[]).map((t) => <button key={t} aria-current={tab === t} className={tab === t ? "chip on" : "chip"} onClick={() => { setErr(""); setTab(t); }}>{t === "run" ? "Chat" : t === "keys" ? "Keys" : "Usage"}</button>)}</nav>
       {err && <p role="alert" className="err">{err}</p>}
-      <button disabled={busy} onClick={run}>{busy ? "Running…" : "Run agents"}</button>
-      {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.provider} key {s.result.keyIndex + 1} <span>{s.result.tokens.input + s.result.tokens.output} tokens</span></li>)}</ul>}
-      {answer && <pre className="answer">{answer}</pre>}
+      {tab === "run" && <>
+        <div className="chips" role="radiogroup" aria-label="Agent">
+          {AGENTS.map((a) => <button key={a} role="radio" aria-checked={agent === a} className={agent === a ? "chip on" : "chip"} onClick={() => setAgent(a)}>{a}</button>)}
+        </div>
+        <label>Task<textarea rows={4} value={task} onChange={(e) => setTask(e.target.value)} placeholder="Compare three vector databases" /></label>
+        <button disabled={busy} onClick={run}>{busy ? "Running…" : "Run agents"}</button>
+        {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.provider} key {s.result.keyIndex + 1}, {s.result.tokens.input + s.result.tokens.output} tokens{s.result.tokens.cached ? `, ${s.result.tokens.cached} from provider cache` : ""}</li>)}{fromCache && <li>Served from response cache, no provider calls</li>}</ul>}
+        {answer && <pre className="answer">{answer}</pre>}
+      </>}
+      {tab === "keys" && <div className="grid">{provs.map((p) => <div key={p.provider} className="card"><b>{p.provider}</b><span className={!p.configured ? "mut" : p.available < p.size ? "warn" : "ok"}>{p.configured ? `${p.available} of ${p.size} keys ready` : "No keys set"}</span></div>)}{provs.length === 0 && <p className="mut">Loading…</p>}</div>}
+      {tab === "usage" && <div>
+        <div className="grid"><div className="card"><b>{tot.input + tot.output}</b><span className="mut">tokens used (last {runs.length} runs)</span></div><div className="card"><b>{tot.cached}</b><span className="mut">read from provider cache</span></div><div className="card"><b>{tot.saved}</b><span className="mut">saved by response cache</span></div></div>
+        {runs.length === 0 && <p className="mut">Run a task to see usage here.</p>}
+      </div>}
     </main>
   );
 }

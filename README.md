@@ -21,3 +21,5 @@ npm test && npm run build
 
 ## Status
 Tested: key pool, rotation, fallback, error paths, Gemini parsing (unit tests with mocked fetch). Not tested: live provider calls, Firebase auth, deployed Functions, APK build. These need real keys and accounts.
+
+Known dev-only advisories (test runner, Capacitor CLI) are not shipped in the app; CI audits runtime dependencies only.

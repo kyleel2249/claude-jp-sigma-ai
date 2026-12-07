@@ -1,5 +1,6 @@
 import { callProvider, Fetcher } from "./providers";
 import { KeyPool } from "./keypool";
+import { trimHistory } from "./tokens";
 import { AgentDef, ChatMessage, ChatResult, ProviderError, ProviderId } from "./types";
 
 export const AGENTS: AgentDef[] = [
@@ -14,6 +15,7 @@ export type Pools = Partial<Record<ProviderId, KeyPool>>;
 /** Try each provider in the agent's chain; inside a provider, rotate keys on 429/5xx/401. */
 export async function runAgent(agent: AgentDef, msgs: ChatMessage[], pools: Pools, f?: Fetcher): Promise<ChatResult> {
   const errors: string[] = [];
+  msgs = trimHistory(msgs, 6000);
   for (const step of agent.chain) {
     const pool = pools[step.provider];
     if (!pool) { errors.push(`${step.provider}: no keys configured`); continue; }
@@ -22,7 +24,7 @@ export async function runAgent(agent: AgentDef, msgs: ChatMessage[], pools: Pool
       if (!k) break;
       try {
         const r = await callProvider(step.provider, step.model, k.key, agent.system, msgs, f);
-        return { text: r.text, provider: step.provider, keyIndex: k.index, model: step.model, tokens: { input: r.input, output: r.output } };
+        return { text: r.text, provider: step.provider, keyIndex: k.index, model: step.model, tokens: { input: r.input, output: r.output, cached: r.cached } };
       } catch (e) {
         const status = e instanceof ProviderError ? e.status : 0;
         errors.push(`${step.provider}#${k.index}: ${status || "network"}`);

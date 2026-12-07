@@ -4,6 +4,16 @@ service cloud.firestore {
     match /users/{uid} {
       allow read, write: if request.auth != null && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['displayName','createdAt']);
+      match /runs/{runId} {
+        allow read: if request.auth != null && request.auth.uid == uid;
+        allow create: if request.auth != null && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['at','agent','input','output','cached','saved'])
+          && request.resource.data.at == request.time
+          && request.resource.data.agent is string && request.resource.data.agent.size() < 20
+          && request.resource.data.input is int && request.resource.data.output is int
+          && request.resource.data.cached is int && request.resource.data.saved is int;
+        allow update, delete: if false;
+      }
     }
     match /{document=**} { allow read, write: if false; }
   }
