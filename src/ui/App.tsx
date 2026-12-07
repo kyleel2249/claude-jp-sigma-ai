@@ -11,6 +11,15 @@ interface Step { agent: string; result: { provider: string; keyIndex: number; mo
 interface Prov { provider: string; configured: boolean; size: number; available: number }
 interface Run { agent: string; input: number; output: number; cached: number; saved: number }
 
+const AUTH_MSG: Record<string, string> = {
+  "auth/operation-not-allowed": "Email/Password sign-in isn't enabled in the Firebase console.",
+  "auth/network-request-failed": "Can't reach Firebase. Check your connection.",
+  "auth/invalid-api-key": "The Firebase API key is invalid.",
+  "auth/email-already-in-use": "That email already has an account. Sign in instead.",
+  "auth/weak-password": "Use a password of at least 6 characters.",
+  "auth/too-many-requests": "Too many attempts. Wait a moment and try again.",
+};
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>("run");
@@ -31,9 +40,15 @@ export function App() {
   useEffect(() => { if (user && tab === "keys") void loadKeys(); if (user && tab === "usage") void loadUsage(); }, [user, tab]);
 
   const authed = async (path: string, init?: RequestInit) => {
-    const res = await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
-    const data = (await res.json()) as any;
-    if (!res.ok) throw new Error(data.error ?? "Request failed");
+    let res: Response;
+    try {
+      res = await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
+    } catch { throw new Error("Can't reach the server. Check your connection."); }
+    const data = (await res.json().catch(() => null)) as any;
+    if (!res.ok) {
+      const base = data?.error ?? (res.status === 404 ? "API not found. The Cloudflare Pages Functions aren't deployed at this address." : `Request failed (${res.status})`);
+      throw new Error(data?.detail ? `${base} ${data.detail}` : base);
+    }
     return data;
   };
   async function loadKeys() { setErr(""); try { setProvs((await authed("/api/status")).providers); } catch (e) { setErr((e as Error).message); } }
@@ -48,7 +63,7 @@ export function App() {
   async function sign(kind: "in" | "up") {
     setErr("");
     try { await (kind === "in" ? signInWithEmailAndPassword : createUserWithEmailAndPassword)(auth!, email, pw); }
-    catch { setErr("Couldn't sign you in. Check your email and password."); }
+    catch (e) { setErr(AUTH_MSG[(e as { code?: string }).code ?? ""] ?? "Couldn't sign you in. Check your email and password."); }
   }
   async function run() {
     if (!task.trim()) { setErr("Enter a task"); return; }
@@ -87,7 +102,7 @@ export function App() {
         {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.provider} key {s.result.keyIndex + 1}, {s.result.tokens.input + s.result.tokens.output} tokens{s.result.tokens.cached ? `, ${s.result.tokens.cached} from provider cache` : ""}</li>)}{fromCache && <li>Served from response cache, no provider calls</li>}</ul>}
         {answer && <pre className="answer">{answer}</pre>}
       </>}
-      {tab === "keys" && <div className="grid">{provs.map((p) => <div key={p.provider} className="card"><b>{p.provider}</b><span className={!p.configured ? "mut" : p.available < p.size ? "warn" : "ok"}>{p.configured ? `${p.available} of ${p.size} keys ready` : "No keys set"}</span></div>)}{provs.length === 0 && <p className="mut">Loading…</p>}</div>}
+      {tab === "keys" && <div className="grid">{provs.map((p) => <div key={p.provider} className="card"><b>{p.provider}</b><span className={!p.configured ? "mut" : p.available < p.size ? "warn" : "ok"}>{p.configured ? `${p.available} of ${p.size} keys ready` : "No keys set"}</span></div>)}{provs.length === 0 && !err && <p className="mut">Loading…</p>}{provs.length > 0 && provs.every((p) => !p.configured) && <p role="alert" className="err">No provider keys are set on the server. Add ANTHROPIC_API_KEYS (or another *_API_KEYS variable) as Cloudflare Pages secrets, then redeploy.</p>}</div>}
       {tab === "usage" && <div>
         <div className="grid"><div className="card"><b>{tot.input + tot.output}</b><span className="mut">tokens used (last {runs.length} runs)</span></div><div className="card"><b>{tot.cached}</b><span className="mut">read from provider cache</span></div><div className="card"><b>{tot.saved}</b><span className="mut">saved by response cache</span></div></div>
         {runs.length === 0 && <p className="mut">Run a task to see usage here.</p>}

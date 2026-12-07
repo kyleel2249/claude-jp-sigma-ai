@@ -26,8 +26,9 @@ export const ADAPTERS: Record<ProviderId, Adapter> = {
     parse: (j) => ({ text: (j.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join(""), input: j.usage?.input_tokens ?? 0, output: j.usage?.output_tokens ?? 0, cached: j.usage?.cache_read_input_tokens ?? 0 }),
   },
   gemini: {
-    url: (model, key) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-    headers: () => ({ "content-type": "application/json" }),
+    // The key travels in a header, not the URL, so it can't leak into logs or error text.
+    url: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    headers: (k) => ({ "content-type": "application/json", "x-goog-api-key": k }),
     body: (_m, system, msgs) => ({
       systemInstruction: { parts: [{ text: system }] },
       contents: msgs.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
