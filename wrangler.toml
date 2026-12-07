@@ -2,10 +2,7 @@ name = "claude-jp-sigma-ai"
 pages_build_output_dir = "dist"
 compatibility_date = "2024-11-01"
 
-# Cloudflare Rate Limiting API: per-user edge throttle (20 requests / 60 seconds).
-# namespace_id must be unique within the Cloudflare account; change it if already used.
-[[unsafe.bindings]]
-name = "RATE_LIMITER"
-type = "ratelimit"
-namespace_id = "1001"
-simple = { limit = 20, period = 60 }
+# Optional Pages binding: create a KV namespace and bind it as RATE_LIMIT_KV
+# in the Cloudflare Pages project (production and preview environments).
+# KV counters are best-effort due to eventual consistency; strict atomic
+# quotas at high scale should use a separately deployed Durable Object.

@@ -10,7 +10,7 @@ Multi-agent AI console routing tasks across Claude, OpenAI, Gemini, Grok, Perple
 - Firestore stores per-user usage history; rules prevent cross-user access and mutation of usage records.
 
 ## Pipeline
-Planner -> Researcher -> Coder (for implementation / software tasks) -> Reviewer. The Coder is conditionally invoked; research-only requests avoid unnecessary coding cost. The Reviewer is an independent quality gate. Research prompts explicitly prohibit fabricated sources; actual citation verification depends on the selected provider's live-search capability.
+Planner -> Researcher -> Coder (for implementation / software tasks) -> Reviewer. Research-only requests avoid unnecessary coding cost. The Reviewer is an independent quality gate. Research prompts prohibit fabricated sources; actual citation verification depends on the selected provider's live-search capability.
 
 ## Run and validate
 ```sh
@@ -23,8 +23,8 @@ npm run build
 
 ## Deployment
 1. Firebase: enable Email/Password Authentication and deploy `firestore.rules`.
-2. Cloudflare Pages: build `npm run build`, output `dist`, and configure the private `*_API_KEYS` and `FIREBASE_PROJECT_ID` variables as encrypted secrets. Never use VITE_ for provider secrets.
-3. Optional production rate limiting: configure a Cloudflare Rate Limiting binding named `RATE_LIMITER` for Pages, set to 20 requests / 60 seconds and key it by the authenticated Firebase UID. Without this binding, the process-local fallback is suitable only for development/small single-instance testing; the health endpoint explicitly reports the mode. A configured binding fails closed if unavailable.
+2. Cloudflare Pages: build `npm run build`, output `dist`, and configure private `*_API_KEYS` and `FIREBASE_PROJECT_ID` as encrypted secrets. Never use VITE_ for provider secrets.
+3. Optional shared throttling: create a Cloudflare KV namespace and bind it as `RATE_LIMIT_KV` in both Pages production and preview environments. The API uses a 20-request / 60-second per-authenticated-user fixed window. KV is eventually consistent and increments are not atomic, so this is best-effort abuse protection, not a strict financial quota. For strict high-scale limits, use a separately deployed Durable Object and bind it to Pages; Pages cannot define and deploy a Durable Object class itself.
 4. Cloudflare Pages owns `/api/*`; Firebase Hosting is configured only for SPA fallback and no longer contains an invalid placeholder external rewrite.
 5. Android: run `npm run cap:sync`. Production signing requires your own keystore and secrets; the repository does not contain signing credentials.
 
@@ -35,4 +35,4 @@ Upstream requests have a 25-second timeout, provider errors are sanitized, and i
 `public/favicon.svg` and the PWA manifest carry the Sigma mark. Run `python3 scripts/generate-brand-assets.py` (requires Pillow) to regenerate PNG/ICO and Android launcher/splash resources. Commit generated raster resources when preparing a new APK.
 
 ## Verification boundary
-CI can verify type safety, unit tests and static builds. Live provider calls, deployed Cloudflare bindings, Firebase authentication, Firestore rules and Android release signing require the corresponding external accounts and secrets. A successful CI run does not prove those production integrations.
+CI verifies type safety, unit tests and production build. Live provider calls, deployed Cloudflare bindings, Firebase authentication, Firestore rules and Android release signing require corresponding external accounts and secrets. A successful CI run does not prove those production integrations.

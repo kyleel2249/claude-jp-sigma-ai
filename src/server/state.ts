@@ -2,11 +2,8 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { KeyPool, modelOverridesFromEnv, poolsFromEnv } from "../shared/keypool";
 import { ProviderId } from "../shared/types";
 import { ResponseCache } from "../shared/tokens";
-export interface Env {
-  FIREBASE_PROJECT_ID?: string;
-  RATE_LIMITER?: { limit: (options: { key: string }) => Promise<{ success: boolean }> };
-  [k: string]: any;
-}
+interface KVNamespace { get(key: string): Promise<string | null>; put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> }
+export interface Env { FIREBASE_PROJECT_ID?: string; RATE_LIMIT_KV?: KVNamespace; [k: string]: any }
 const DEFAULT_PROJECT_ID = "jp-sigma-ai";
 export const projectId = (env: Env) => env.FIREBASE_PROJECT_ID?.trim() || DEFAULT_PROJECT_ID;
 const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
@@ -29,8 +26,17 @@ export function rateLimited(uid: string, limit = 20, now = Date.now()) {
   if (h && now - h.t < 60_000) return ++h.n > limit;
   hits.set(uid, { n: 1, t: now }); return false;
 }
-/** Prefer Cloudflare's edge rate-limit binding; local fallback is development-only. Fail closed if configured binding fails. */
-export async function enforceRateLimit(uid: string, env: Env, limit = 20): Promise<boolean> {
-  if (env.RATE_LIMITER) { try { return !(await env.RATE_LIMITER.limit({ key: uid })).success; } catch { return true; } }
-  return rateLimited(uid, limit);
+/** KV-backed fixed-window throttle across instances. KV is eventually consistent; use a Durable Object for strict atomic quotas at high scale. */
+export async function enforceRateLimit(uid: string, env: Env, limit = 20, now = Date.now()): Promise<boolean> {
+  if (env.RATE_LIMIT_KV) {
+    const window = Math.floor(now / 60_000);
+    const key = `rate:${uid}:${window}`;
+    try {
+      const count = Number(await env.RATE_LIMIT_KV.get(key) ?? "0");
+      if (!Number.isFinite(count) || count >= limit) return true;
+      await env.RATE_LIMIT_KV.put(key, String(count + 1), { expirationTtl: 120 });
+      return false;
+    } catch { return true; }
+  }
+  return rateLimited(uid, limit, now);
 }
