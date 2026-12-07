@@ -1,6 +1,6 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 const config: CapacitorConfig = {
-  appId: "ai.sigma.console",
+  appId: "com.jpsigma.ai",
   appName: "Sigma AI",
   webDir: "dist",
   server: { androidScheme: "https" },
