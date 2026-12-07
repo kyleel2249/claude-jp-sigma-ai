@@ -18,7 +18,13 @@ npm test && npm run build
 ## Deploy (needs your accounts)
 1. Firebase: create a project, enable Email/Password auth, `firebase deploy --only firestore:rules`. Replace `YOUR-PAGES-DOMAIN` in `firebase.json`.
 2. Cloudflare Pages: connect this repo, build `npm run build`, output `dist`. Add the PRIVATE variables from `.env.example` as encrypted secrets.
-3. APK: the `android/` project is committed. The Firebase web config is committed in `.env.production` (public client values) and the API address is set in the workflow, so just run the `android-apk` Action for a debug APK. Locally: `npm run cap:sync` and open `android/` in Android Studio. For native Firebase features, download `google-services.json` from the Firebase console (Android app `com.jpsigma.ai`) into `android/app/`. It is committed to this repo (it holds client config, not private keys); the optional `GOOGLE_SERVICES_JSON` CI secret overrides it. The Google services plugin (4.6.0) and Firebase BoM (35.2.0) are already wired in; the plugin only activates when that file exists. Release signing needs your own keystore, which isn't included.
+3. APK: the `android/` project is committed. The Firebase web config is committed in `.env.production` (public client values) and the API address is set in the workflow, so just run the `android-apk` Action for a debug APK. Locally: `npm run cap:sync` and open `android/` in Android Studio. For native Firebase features, download `google-services.json` from the Firebase console (Android app `com.jpsigma.ai`) into `android/app/`. It is committed to this repo (it holds client config, not private keys); the optional `GOOGLE_SERVICES_JSON` CI secret overrides it. The Google services plugin (4.5.0) and Firebase BoM (35.1.0) are already wired in; the plugin only activates when that file exists. Release signing needs your own keystore, which isn't included.
+
+## Branding
+Run `python3 scripts/generate-brand-assets.py` (needs Pillow) to regenerate the Android launcher icons, splash screens and optional PNG/ICO web icons from one Sigma design. Commit the results, or have the `android-apk` workflow run the script before building. The web favicon and manifest use the hand-written `public/favicon.svg`, and `android/app/src/main/res/drawable/ic_launcher_monochrome.xml` provides the Android 13 themed icon. Both match the generated design.
+
+## APK builds
+The `android-apk` workflow builds a debug APK on manual dispatch. `tests/android.test.ts` guards the failure that broke earlier builds: pinning a Gradle dependency version that isn't published. Raise its `LATEST_*` constants only after checking the new version on Google's release notes. If the live site can't load, the app shows the bundled `offline.html` (`server.errorPath`). Pass `-PappVersionCode=N -PappVersionName=X` to Gradle to version a build.
 
 ## Troubleshooting
 Open `https://<your-pages-domain>/api/health`. If it returns JSON, the Functions are deployed; if it returns the app's HTML or a 404, they are not.
@@ -34,7 +40,7 @@ Open `https://<your-pages-domain>/api/health`. If it returns JSON, the Functions
 | APK opens a blank or error page | `server.url` in `capacitor.config.ts` doesn't match your real Pages domain | Set it to the live URL and rebuild the APK |
 
 ## Status
-Tested: key pool, rotation, fallback, error paths, Gemini parsing, model overrides, rate limiting (unit tests with mocked fetch). Not tested: live provider calls, Firebase auth, deployed Functions, APK build. These need real keys and accounts.
+Tested: key pool, rotation, fallback, error paths, Gemini parsing, model overrides, rate limiting (unit tests with mocked fetch), and Android config consistency. Not tested: live provider calls, Firebase auth, deployed Functions; these need real keys and accounts. APK build status is whatever the latest `android-apk` run shows.
 
 Known dev-only advisories (test runner, Capacitor CLI) are not shipped in the app; CI audits runtime dependencies only.
 

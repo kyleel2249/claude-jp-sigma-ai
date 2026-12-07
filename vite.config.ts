@@ -14,5 +14,8 @@ const versionFile = (): Plugin => ({
 export default defineConfig({
   plugins: [react(), versionFile()],
   define: { __BUILD_ID__: JSON.stringify(buildId) },
-  build: { outDir: "dist" },
+  build: {
+    outDir: "dist",
+    rollupOptions: { output: { manualChunks: { firebase: ["firebase/app", "firebase/auth", "firebase/firestore"], react: ["react", "react-dom"] } } },
+  },
 });

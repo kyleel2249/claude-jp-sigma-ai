@@ -1,0 +1,18 @@
+{
+  "name": "Sigma AI",
+  "short_name": "Sigma AI",
+  "description": "Orchestrate Claude, GPT, Gemini, Grok, Perplexity and OpenRouter agents with multi-key pools.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#061020",
+  "theme_color": "#071225",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
