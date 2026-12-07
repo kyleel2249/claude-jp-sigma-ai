@@ -1,5 +1,5 @@
 import { AGENTS, runAgent, runPipeline } from "../../src/shared/orchestrator";
-import { authenticate, cache, Env, getPools, json, rateLimited } from "../../src/server/state";
+import { authenticate, cache, Env, getModels, getPools, json, rateLimited } from "../../src/server/state";
 
 type Result = { answer: string; steps: { agent: string; result: { tokens: { input: number; output: number } } }[] };
 const total = (r: Result) => r.steps.reduce((n, s) => n + s.result.tokens.input + s.result.tokens.output, 0);
@@ -19,18 +19,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const hit = cache.get(key);
   if (hit) return json({ answer: hit.answer, steps: hit.steps, cached: true, savedTokens: hit.tokens });
 
+  const pools = getPools(env);
+  if (Object.keys(pools).length === 0) {
+    return json({ error: "No AI provider keys are configured on the server. Add ANTHROPIC_API_KEYS (or another *_API_KEYS variable) as an encrypted Cloudflare Pages secret, then redeploy.", code: "no_keys" }, 503);
+  }
+
   try {
-    const pools = getPools(env);
+    const models = getModels(env);
     let out: Result;
-    if (agentId === "pipeline") out = await runPipeline(task, pools);
+    if (agentId === "pipeline") out = await runPipeline(task, pools, undefined, models);
     else {
-      const r = await runAgent(AGENTS.find((a) => a.id === agentId)!, [{ role: "user", content: task }], pools);
+      const r = await runAgent(AGENTS.find((a) => a.id === agentId)!, [{ role: "user", content: task }], pools, undefined, models);
       out = { answer: r.text, steps: [{ agent: agentId, result: r }] };
     }
     cache.set(key, { answer: out.answer, steps: out.steps, tokens: total(out) });
     return json({ ...out, cached: false });
   } catch (e) {
-    console.error(JSON.stringify({ evt: "agent_failure", uid, msg: (e as Error).message }));
-    return json({ error: "The agents couldn't complete that request. Try again." }, 502);
+    const msg = (e as Error).message;
+    console.error(JSON.stringify({ evt: "agent_failure", uid, msg }));
+    // The message holds provider names, key positions and HTTP status codes only, never key values.
+    return json({ error: "The agents couldn't complete that request.", detail: msg.slice(0, 300) }, 502);
   }
 };

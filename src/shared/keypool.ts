@@ -33,3 +33,18 @@ export function poolsFromEnv(env: Record<string, string | undefined>): Partial<R
   }
   return out;
 }
+
+/** Optional per-provider model override, so a retired or renamed model can be swapped without a code change. */
+export type ModelOverrides = Partial<Record<ProviderId, string>>;
+const MODEL_ENV: Record<ProviderId, string> = {
+  claude: "MODEL_CLAUDE", openai: "MODEL_OPENAI", gemini: "MODEL_GEMINI",
+  grok: "MODEL_GROK", perplexity: "MODEL_PERPLEXITY", openrouter: "MODEL_OPENROUTER",
+};
+export function modelOverridesFromEnv(env: Record<string, string | undefined>): ModelOverrides {
+  const out: ModelOverrides = {};
+  for (const [p, name] of Object.entries(MODEL_ENV) as [ProviderId, string][]) {
+    const v = env[name]?.trim();
+    if (v) out[p] = v;
+  }
+  return out;
+}
