@@ -1,1 +1,23 @@
-# claude-jp-sigma-ai
+# Sigma AI
+
+Multi-agent console that routes work across Claude, OpenAI, Gemini, Grok, Perplexity and OpenRouter. Each provider has a key pool with round-robin rotation, cooldown on 429/401/5xx, and provider fallback chains per agent.
+
+## Layout
+- `src/shared/`: provider adapters, key pool, orchestrator (agents: planner, researcher, coder, reviewer, plus a pipeline)
+- `functions/api/chat.ts`: Cloudflare Pages Function. Verifies the Firebase ID token, rate limits per user, holds all provider keys
+- `src/ui/`: React web app (also packaged as an APK via Capacitor)
+- `firestore.rules`, `firebase.json`: Firebase config (auth and rules; hosting rewrites `/api` to Pages)
+
+## Run
+```
+npm install && cp .env.example .env   # fill VITE_FIREBASE_* values
+npm test && npm run build
+```
+
+## Deploy (needs your accounts)
+1. Firebase: create a project, enable Email/Password auth, `firebase deploy --only firestore:rules`. Replace `YOUR-PAGES-DOMAIN` in `firebase.json`.
+2. Cloudflare Pages: connect this repo, build `npm run build`, output `dist`. Add the PRIVATE variables from `.env.example` as encrypted secrets.
+3. APK: run the `android-apk` GitHub Action (debug APK artifact). Release signing needs your keystore, which isn't included.
+
+## Status
+Tested: key pool, rotation, fallback, error paths, Gemini parsing (unit tests with mocked fetch). Not tested: live provider calls, Firebase auth, deployed Functions, APK build. These need real keys and accounts.

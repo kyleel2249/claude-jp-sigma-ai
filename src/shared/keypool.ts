@@ -1,0 +1,33 @@
+import { ProviderId } from "./types";
+
+export class KeyPool {
+  private cursor = 0;
+  private coolUntil: number[];
+  constructor(public readonly keys: string[], private now: () => number = Date.now) {
+    this.coolUntil = keys.map(() => 0);
+  }
+  get size() { return this.keys.length; }
+  available() { return this.keys.filter((_, i) => this.coolUntil[i] <= this.now()).length; }
+  next(): { key: string; index: number } | null {
+    for (let n = 0; n < this.keys.length; n++) {
+      const i = (this.cursor + n) % this.keys.length;
+      if (this.coolUntil[i] <= this.now()) { this.cursor = (i + 1) % this.keys.length; return { key: this.keys[i], index: i }; }
+    }
+    return null;
+  }
+  cooldown(index: number, ms: number) { this.coolUntil[index] = this.now() + ms; }
+}
+
+const ENV_NAMES: Record<ProviderId, string> = {
+  claude: "ANTHROPIC_API_KEYS", openai: "OPENAI_API_KEYS", gemini: "GEMINI_API_KEYS",
+  grok: "XAI_API_KEYS", perplexity: "PERPLEXITY_API_KEYS", openrouter: "OPENROUTER_API_KEYS",
+};
+export const parseKeys = (raw?: string) => (raw ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+export function poolsFromEnv(env: Record<string, string | undefined>): Partial<Record<ProviderId, KeyPool>> {
+  const out: Partial<Record<ProviderId, KeyPool>> = {};
+  for (const [p, name] of Object.entries(ENV_NAMES) as [ProviderId, string][]) {
+    const keys = parseKeys(env[name]);
+    if (keys.length) out[p] = new KeyPool(keys);
+  }
+  return out;
+}
