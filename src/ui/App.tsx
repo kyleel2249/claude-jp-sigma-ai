@@ -29,7 +29,7 @@ export function App() {
   useEffect(() => { if (user && tab === "keys") void loadKeys(); if (user && tab === "usage") void loadUsage(); }, [user, tab]);
 
   const authed = async (path: string, init?: RequestInit) => {
-    const res = await fetch(path, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
+    const res = await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
     const data = (await res.json()) as any;
     if (!res.ok) throw new Error(data.error ?? "Request failed");
     return data;

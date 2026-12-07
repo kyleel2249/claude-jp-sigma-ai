@@ -17,7 +17,7 @@ npm test && npm run build
 ## Deploy (needs your accounts)
 1. Firebase: create a project, enable Email/Password auth, `firebase deploy --only firestore:rules`. Replace `YOUR-PAGES-DOMAIN` in `firebase.json`.
 2. Cloudflare Pages: connect this repo, build `npm run build`, output `dist`. Add the PRIVATE variables from `.env.example` as encrypted secrets.
-3. APK: run the `android-apk` GitHub Action (debug APK artifact). Release signing needs your keystore, which isn't included.
+3. APK: the `android/` project is committed. In repo Settings > Secrets, add `VITE_FIREBASE_*` and `VITE_API_BASE` (your Pages URL), then run the `android-apk` Action for a debug APK. Locally: `npm run cap:sync` and open `android/` in Android Studio. Release signing needs your own keystore, which isn't included.
 
 ## Status
 Tested: key pool, rotation, fallback, error paths, Gemini parsing (unit tests with mocked fetch). Not tested: live provider calls, Firebase auth, deployed Functions, APK build. These need real keys and accounts.
