@@ -1,25 +1,166 @@
 name: android-apk
-on: { workflow_dispatch: {} }
+
+on:
+  # Runs by itself each time the "ci" workflow finishes on main; it can still be started by hand.
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: "auto builds a signed release when the signing secrets exist, otherwise debug (see docs/APK-BUILD.md)"
+        type: choice
+        options: [auto, debug, release]
+        default: auto
+      publish_release:
+        description: "Attach the APK to a GitHub Release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.event.workflow_run.head_branch || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   apk:
+    # Automatic runs: only after a successful CI run for a push to this repository (never a fork's pull request).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       VITE_API_BASE: https://claude-jp-sigma-ai.pages.dev
+      REQUESTED_TYPE: ${{ inputs.build_type || 'auto' }}
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ env.SOURCE_SHA }}" }
       - uses: actions/setup-node@v4
         with: { node-version: 20, cache: npm }
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
+
+      - name: Choose build type
+        env:
+          HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          type="$REQUESTED_TYPE"
+          if [ "$type" = "auto" ]; then
+            if [ "$HAS_KEYSTORE" = "true" ]; then type=release; else type=debug; fi
+          fi
+          echo "BUILD_TYPE=$type" >> "$GITHUB_ENV"
+
+      # Each runner would otherwise invent a new debug key, and Android refuses to update an app signed with a different one.
+      - name: Reuse the debug signing key
+        if: ${{ env.BUILD_TYPE == 'debug' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Create the debug signing key if none is cached
+        if: ${{ env.BUILD_TYPE == 'debug' }}
+        run: |
+          mkdir -p ~/.android
+          [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storetype PKCS12 \
+            -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties', 'package-lock.json') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Accept licenses and install SDK 34 (runner already ships the Android SDK)
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0"
+
       - name: Write google-services.json (optional secret)
         env: { GSJ: "${{ secrets.GOOGLE_SERVICES_JSON }}" }
         run: if [ -n "$GSJ" ]; then printf '%s' "$GSJ" > android/app/google-services.json; fi
+
       - run: npm install
-      - run: npm run cap:sync
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
+
+      # Fail fast: a type error or failing test would otherwise surface minutes later inside cap:sync.
+      - name: Typecheck and test
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build web app and sync to Android
+        run: npm run cap:sync
+
+      - name: Compute version
+        id: ver
+        run: |
+          base=$(node -p "require('./package.json').version")
+          echo "code=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+          echo "name=${base}.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build APK
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          version_args="-PappVersionCode=${{ steps.ver.outputs.code }} -PappVersionName=${{ steps.ver.outputs.name }}"
+          if [ "$BUILD_TYPE" = "release" ]; then
+            if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::Release builds need the ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD secrets. Run a debug build instead, or add them (docs/APK-BUILD.md)."
+              exit 1
+            fi
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            ./gradlew assembleRelease $version_args \
+              -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          else
+            ./gradlew assembleDebug $version_args
+          fi
+
+      - name: Collect and verify APK
+        run: |
+          mkdir -p dist-apk
+          src=$(ls android/app/build/outputs/apk/"$BUILD_TYPE"/*.apk | head -n 1)
+          out="dist-apk/sigma-ai-${{ steps.ver.outputs.name }}-${BUILD_TYPE}.apk"
+          cp "$src" "$out"
+          badging=$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$out")
+          echo "$badging" | head -n 1
+          echo "$badging" | grep -q "name='com.jpsigma.ai'" || { echo "::error::Unexpected application id in the APK"; exit 1; }
+          echo "$badging" | grep -q "versionCode='${{ steps.ver.outputs.code }}'" || { echo "::error::Version code was not applied"; exit 1; }
+          if [ "$BUILD_TYPE" = "release" ]; then "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$out"; fi
+          (cd dist-apk && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
       - uses: actions/upload-artifact@v4
-        with: { name: sigma-debug-apk, path: android/app/build/outputs/apk/debug/*.apk }
+        with:
+          name: sigma-${{ env.BUILD_TYPE }}-apk
+          path: dist-apk/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          if [ "$BUILD_TYPE" != "release" ]; then flags="--prerelease"; fi
+          gh release create "apk-${{ steps.ver.outputs.code }}" dist-apk/* \
+            --title "Sigma AI ${{ steps.ver.outputs.name }} (${BUILD_TYPE})" \
+            --notes "Built from ${SOURCE_SHA}. Checksums are in SHA256SUMS.txt." \
+            --target "$SOURCE_SHA" $flags

@@ -78,3 +78,14 @@ describe("branding and offline fallback", () => {
     expect(read("public/offline.html")).toContain(`href="${config.server?.url}"`);
   });
 });
+
+describe("APK workflow", () => {
+  const wf = read(".github/workflows/android.yml");
+  it("runs after the ci workflow on main and only for successful pushes", () => {
+    const ci = /^name: (\S+)/m.exec(read(".github/workflows/ci.yml"))![1];
+    expect(wf).toContain(`workflows: [${ci}]`);
+    expect(wf).toContain("conclusion == 'success'");
+    expect(wf).toContain("workflow_run.event == 'push'");
+    expect(wf).toContain("workflow_dispatch:");
+  });
+});

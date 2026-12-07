@@ -1,3 +1,4 @@
+# Applied: the live, newer version is .github/workflows/android.yml. Kept for history.
 name: android-apk
 
 on:
