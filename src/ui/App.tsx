@@ -20,7 +20,7 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "usage", label: "Usage", icon: <Activity size={16} /> },
 ];
 const ROLE: Record<string, string> = { planner: "Planning", researcher: "Research", coder: "Development", reviewer: "Audit" };
-const IN_PIPELINE = ["planner", "researcher", "reviewer"];
+const IN_PIPELINE = ["planner", "researcher", "coder", "reviewer"];
 const PROV_NAME: Record<string, string> = { claude: "Claude", openai: "ChatGPT", gemini: "Gemini", grok: "Grok", perplexity: "Perplexity", openrouter: "OpenRouter" };
 const AUTH_MSG: Record<string, string> = {
   "auth/operation-not-allowed": "Email/Password sign-in isn't enabled in the Firebase console.",

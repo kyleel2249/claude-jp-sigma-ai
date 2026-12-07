@@ -1,3 +1,7 @@
 name = "claude-jp-sigma-ai"
 pages_build_output_dir = "dist"
 compatibility_date = "2024-11-01"
+
+# Configure an optional Cloudflare Rate Limiting binding named RATE_LIMITER
+# in the Pages project (20 requests per 60 seconds, key = authenticated Firebase UID).
+# Without it local development uses an instance-local fallback; health reports the mode.

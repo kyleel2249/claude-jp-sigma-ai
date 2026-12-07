@@ -1,6 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs><linearGradient id="g" gradientUnits="userSpaceOnUse" x1="0" y1="16" x2="0" y2="48"><stop offset="0" stop-color="#E8F6FF"/><stop offset="1" stop-color="#67C5FF"/></linearGradient></defs>
-  <rect width="64" height="64" rx="14" fill="#071A33"/>
-  <polyline points="47.5,16.4 18.2,16.4 35.5,32 18.2,47.5 47.5,47.5" fill="none" stroke="url(#g)" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="53.2" cy="16.4" r="2.6" fill="#49D9A5"/><circle cx="53.2" cy="47.5" r="2.6" fill="#49D9A5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs>
+ <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#071a42"/><stop offset="1" stop-color="#020817"/></linearGradient>
+ <linearGradient id="gold" x2="0" y2="1"><stop stop-color="#fff4a6"/><stop offset=".35" stop-color="#ffd52e"/><stop offset="1" stop-color="#b96b08"/></linearGradient>
+ <linearGradient id="orbit" x2="1" y2="0"><stop stop-color="#087cff"/><stop offset=".55" stop-color="#00d9ff"/><stop offset="1" stop-color="#12a8ff"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="128" height="128" rx="27" fill="url(#bg)" stroke="#e6a91a" stroke-width="2"/>
+<g opacity=".85" stroke-width="4" stroke-linecap="round"><path d="M20 78V58m-5 9h10M34 86V49m-5 13h10M91 75V43m-5 10h10M105 67V29m-5 12h10" stroke="#06d66b"/><path d="M47 82V57m-5 7h10M76 72V51m-5 7h10" stroke="#ef233c"/></g>
+<path d="M92 30H37l25 34-25 34h55" fill="none" stroke="#8b4a00" stroke-width="12" stroke-linejoin="bevel" transform="translate(1 2)"/>
+<path d="M92 30H37l25 34-25 34h55" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linejoin="bevel"/>
+<path d="M17 91C30 108 78 91 109 45" fill="none" stroke="url(#orbit)" stroke-width="5" stroke-linecap="round" filter="url(#glow)"/>
+<g fill="#58ff8a" filter="url(#glow)"><circle cx="18" cy="91" r="4.5"/><circle cx="109" cy="45" r="4.5"/></g>
 </svg>
