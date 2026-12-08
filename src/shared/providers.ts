@@ -1,43 +1,92 @@
-import { ChatMessage, ProviderError, ProviderId } from "./types";
-export interface Adapter {
-  url: (model: string, key: string) => string;
-  headers: (key: string) => Record<string, string>;
-  body: (model: string, system: string, msgs: ChatMessage[], maxTokens: number) => unknown;
-  parse: (json: any) => { text: string; input: number; output: number; cached: number; truncated: boolean };
-}
-/** `limitField`: OpenAI's current models only accept max_completion_tokens; the compatible APIs use max_tokens. */
-const openAiStyle = (base: string, limitField = "max_tokens"): Adapter => ({
-  url: () => `${base}/chat/completions`,
-  headers: (k) => ({ "content-type": "application/json", authorization: `Bearer ${k}` }),
-  body: (model, system, msgs, maxTokens) => ({ model, [limitField]: maxTokens, messages: [{ role: "system", content: system }, ...msgs] }),
-  parse: (j) => ({ text: j.choices?.[0]?.message?.content ?? "", input: j.usage?.prompt_tokens ?? 0, output: j.usage?.completion_tokens ?? 0, cached: j.usage?.prompt_tokens_details?.cached_tokens ?? 0, truncated: j.choices?.[0]?.finish_reason === "length" }),
-});
-export const ADAPTERS: Record<ProviderId, Adapter> = {
-  openai: openAiStyle("https://api.openai.com/v1", "max_completion_tokens"), grok: openAiStyle("https://api.x.ai/v1"), perplexity: openAiStyle("https://api.perplexity.ai"), openrouter: openAiStyle("https://openrouter.ai/api/v1"),
-  claude: {
-    url: () => "https://api.anthropic.com/v1/messages",
-    headers: (k) => ({ "content-type": "application/json", "x-api-key": k, "anthropic-version": "2023-06-01" }),
-    body: (model, system, msgs, maxTokens) => ({ model, max_tokens: maxTokens, system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }], messages: msgs.filter((m) => m.role !== "system") }),
-    parse: (j) => ({ text: (j.content ?? []).filter((b: any) => b.type === "text").map((b: any) => b.text).join(""), input: j.usage?.input_tokens ?? 0, output: j.usage?.output_tokens ?? 0, cached: j.usage?.cache_read_input_tokens ?? 0, truncated: j.stop_reason === "max_tokens" }),
-  },
-  gemini: {
-    url: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    headers: (k) => ({ "content-type": "application/json", "x-goog-api-key": k }),
-    body: (_m, system, msgs, maxTokens) => ({ generationConfig: { maxOutputTokens: maxTokens }, systemInstruction: { parts: [{ text: system }] }, contents: msgs.filter((m) => m.role !== "system").map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })) }),
-    parse: (j) => ({ text: j.candidates?.[0]?.content?.parts?.map((p: any) => p.text).join("") ?? "", input: j.usageMetadata?.promptTokenCount ?? 0, output: j.usageMetadata?.candidatesTokenCount ?? 0, cached: j.usageMetadata?.cachedContentTokenCount ?? 0, truncated: j.candidates?.[0]?.finishReason === "MAX_TOKENS" }),
-  },
-};
+import { ChatMessage, ProviderError } from "./types";
+import { readSSE } from "./sse";
+
+export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
 export type Fetcher = (url: string, init: RequestInit) => Promise<Response>;
-export async function callProvider(provider: ProviderId, model: string, key: string, system: string, msgs: ChatMessage[], f: Fetcher = fetch, maxTokens = 4096) {
-  const a = ADAPTERS[provider];
-  let res: Response;
-  try { res = await f(a.url(model, key), { method: "POST", headers: a.headers(key), body: JSON.stringify(a.body(model, system, msgs, maxTokens)), signal: AbortSignal.timeout(90_000) }); }
-  catch (e) { throw new ProviderError(0, `${provider} network error or timeout`); }
-  if (!res.ok) {
-    // Logged server-side only, with the key removed, so the real upstream reason shows in Cloudflare logs.
-    const reason = (await res.text().catch(() => "")).split(key).join("[key]").slice(0, 300);
-    console.warn(JSON.stringify({ evt: "provider_error", provider, model, status: res.status, reason }));
-    throw new ProviderError(res.status, `${provider} responded ${res.status}`);
+
+export interface CallOptions {
+  fetch?: Fetcher;
+  maxTokens?: number;
+  /** When set, the reply is streamed and each piece of text is passed on as it arrives. */
+  onDelta?: (text: string) => void;
+  /** Aborted when the caller no longer wants the answer. */
+  signal?: AbortSignal;
+}
+
+const TOTAL_TIMEOUT_MS = 90_000;
+const STREAM_TOTAL_TIMEOUT_MS = 180_000;
+const STREAM_IDLE_TIMEOUT_MS = 45_000;
+
+export const headers = (key: string): Record<string, string> => ({ "content-type": "application/json", authorization: `Bearer ${key}`, "x-title": "Sigma AI" });
+
+/** `models` is in priority order; OpenRouter itself moves down the list if one is down or rate limited. */
+export const requestBody = (models: string[], system: string, msgs: ChatMessage[], maxTokens: number, stream = false) => ({
+  ...(models.length > 1 ? { models } : { model: models[0] }),
+  max_tokens: maxTokens,
+  messages: [{ role: "system", content: system }, ...msgs],
+  // Pick the host that starts answering soonest.
+  provider: { sort: "latency" },
+  ...(stream ? { stream: true } : {}),
+});
+
+const usage = (u: any) => ({ input: u?.prompt_tokens ?? 0, output: u?.completion_tokens ?? 0, cached: u?.prompt_tokens_details?.cached_tokens ?? 0 });
+const upstreamError = (e: any) => new ProviderError(Number(e?.code) || 502, "openrouter reported an error");
+
+export function parseCompletion(j: any) {
+  if (j.error) throw upstreamError(j.error);
+  return { text: (j.choices?.[0]?.message?.content ?? "") as string, ...usage(j.usage), truncated: j.choices?.[0]?.finish_reason === "length", model: j.model as string | undefined };
+}
+
+export async function callOpenRouter(models: string[], key: string, system: string, msgs: ChatMessage[], opts: CallOptions = {}) {
+  const { fetch: f = fetch, maxTokens = 4096, onDelta, signal } = opts;
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  const total = setTimeout(stop, onDelta ? STREAM_TOTAL_TIMEOUT_MS : TOTAL_TIMEOUT_MS);
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => { clearTimeout(idle); if (onDelta) idle = setTimeout(stop, STREAM_IDLE_TIMEOUT_MS); };
+  signal?.addEventListener("abort", stop);
+  if (signal?.aborted) stop();
+  try {
+    alive();
+    const res = await f(OPENROUTER_URL, { method: "POST", headers: headers(key), body: JSON.stringify(requestBody(models, system, msgs, maxTokens, Boolean(onDelta))), signal: abort.signal });
+    if (!res.ok) {
+      // Logged server-side only, with the key removed, so the real upstream reason shows in Cloudflare logs.
+      const reason = (await res.text().catch(() => "")).split(key).join("[key]").slice(0, 300);
+      console.warn(JSON.stringify({ evt: "provider_error", provider: "openrouter", models, status: res.status, reason }));
+      throw new ProviderError(res.status, `openrouter responded ${res.status}`);
+    }
+    if (!onDelta || !res.body || !res.headers.get("content-type")?.includes("text/event-stream")) {
+      const done = parseCompletion(await res.json());
+      if (done.text) onDelta?.(done.text);
+      return done;
+    }
+    const out = { text: "", input: 0, output: 0, cached: 0, truncated: false, model: undefined as string | undefined };
+    let finished = false;
+    await readSSE(res.body, (data) => {
+      if (data === "[DONE]") return;
+      const j = JSON.parse(data);
+      if (j.error) throw upstreamError(j.error);
+      const choice = j.choices?.[0];
+      const piece = choice?.delta?.content;
+      if (piece) { out.text += piece; onDelta(piece); }
+      if (j.model) out.model = j.model;
+      if (j.usage) Object.assign(out, usage(j.usage));
+      if (choice?.finish_reason) {
+        if (choice.finish_reason === "error") throw upstreamError(choice.error);
+        finished = true;
+        out.truncated = choice.finish_reason === "length";
+      }
+    }, alive);
+    // A stream that just stops is a dropped connection, not a complete answer.
+    if (!finished) throw new ProviderError(502, "openrouter stream ended early");
+    return out;
+  } catch (e) {
+    if (e instanceof ProviderError) throw e;
+    if (e instanceof SyntaxError) throw new ProviderError(502, "openrouter returned invalid JSON");
+    throw new ProviderError(0, "openrouter network error or timeout");
+  } finally {
+    clearTimeout(total);
+    clearTimeout(idle);
+    signal?.removeEventListener("abort", stop);
   }
-  try { return a.parse(await res.json()); } catch { throw new ProviderError(502, `${provider} returned invalid JSON`); }
 }

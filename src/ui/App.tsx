@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from "firebase/auth";
 import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from "firebase/firestore";
 import { auth, configured, db } from "./firebase";
 import { useUpdate } from "./update";
 import { AGENTS as AGENT_DEFS } from "../shared/orchestrator";
+import { readSSE } from "../shared/sse";
 import { Activity, Bot, Clock, Cloud, Cpu, Grid, LogOut, Refresh, Send, Zap } from "./icons";
 
 type Tab = "run" | "keys" | "usage";
@@ -21,7 +22,8 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
 ];
 const ROLE: Record<string, string> = { planner: "Planning", researcher: "Research", coder: "Development", reviewer: "Audit" };
 const IN_PIPELINE = ["planner", "researcher", "coder", "reviewer"];
-const PROV_NAME: Record<string, string> = { claude: "Claude", openai: "ChatGPT", gemini: "Gemini", grok: "Grok", perplexity: "Perplexity", openrouter: "OpenRouter" };
+const PROV_NAME: Record<string, string> = { openrouter: "OpenRouter" };
+const STAGE_MARK = { start: "working", done: "done", failed: "failed" } as const;
 const AUTH_MSG: Record<string, string> = {
   "auth/operation-not-allowed": "Email/Password sign-in isn't enabled in the Firebase console.",
   "auth/network-request-failed": "Can't reach Firebase. Check your connection.",
@@ -38,7 +40,7 @@ function Hero() {
       <div>
         <small className="cap">One workspace. Many intelligences.</small>
         <h1>Think bigger with collective AI.</h1>
-        <p>Route work across Claude, OpenAI, Gemini, Grok, Perplexity and OpenRouter, with key pools and automatic fallback.</p>
+        <p>A specialist agent team on OpenRouter, with live answers, key pools and automatic model fallback.</p>
       </div>
     </section>
   );
@@ -76,23 +78,48 @@ export function App() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Record<string, keyof typeof STAGE_MARK>>({});
+  const [timing, setTiming] = useState("");
+  const aborter = useRef<AbortController | null>(null);
   const upd = useUpdate();
   const agent = mode === "team" ? "pipeline" : one;
 
   useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
   useEffect(() => { if (!user) return; void loadKeys(tab !== "keys"); void loadUsage(tab !== "usage"); }, [user, tab]);
 
-  const authed = async (path: string, init?: RequestInit) => {
-    let res: Response;
+  const send = async (path: string, init?: RequestInit) => {
     try {
-      res = await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
+      return await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
     } catch { throw new Error("Can't reach the server. Check your connection."); }
+  };
+  const readReply = async (res: Response) => {
     const data = (await res.json().catch(() => null)) as any;
     if (!res.ok) {
       const base = data?.error ?? (res.status === 404 ? "API not found. The Cloudflare Pages Functions aren't deployed at this address." : `Request failed (${res.status})`);
       throw new Error(data?.detail ? `${base} ${data.detail}` : base);
     }
     return data;
+  };
+  const authed = async (path: string, init?: RequestInit) => readReply(await send(path, init));
+  /** Runs a task, showing stages and the answer as they arrive. Returns the final result. */
+  const streamRun = async (signal: AbortSignal) => {
+    const started = performance.now();
+    const secs = () => ((performance.now() - started) / 1000).toFixed(1);
+    let first = "";
+    const res = await send("/api/chat", { method: "POST", body: JSON.stringify({ task, agent, stream: true }), signal });
+    if (!res.body || !res.headers.get("content-type")?.includes("text/event-stream")) return readReply(res);
+    let result: any;
+    await readSSE(res.body, (data) => {
+      const e = JSON.parse(data);
+      if (e.type === "delta") { first ||= secs(); setAnswer((a) => a + e.text); }
+      else if (e.type === "reset") setAnswer("");
+      else if (e.type === "stage") setProgress((p) => ({ ...p, [e.agent]: e.status }));
+      else if (e.type === "error") throw new Error(`${e.error} ${e.detail ?? ""}`.trim());
+      else if (e.type === "done") result = e;
+    });
+    if (!result) throw new Error("The connection dropped before the answer finished. Try again.");
+    setTiming(`${first ? `First words after ${first}s, ` : ""}finished in ${secs()}s`);
+    return result;
   };
   /** quiet = background refresh for the dashboard: failures show in the panel, not the error banner. */
   async function loadKeys(quiet = false) {
@@ -115,14 +142,16 @@ export function App() {
   }
   async function run() {
     if (!task.trim()) { setErr("Enter a task"); return; }
-    setBusy(true); setErr(""); setAnswer(""); setSteps([]); setWarnings([]);
+    setBusy(true); setErr(""); setAnswer(""); setSteps([]); setWarnings([]); setProgress({}); setTiming(""); setFromCache(false);
+    const controller = new AbortController();
+    aborter.current = controller;
     try {
-      const d = await authed("/api/chat", { method: "POST", body: JSON.stringify({ task, agent }) });
+      const d = await streamRun(controller.signal);
       setAnswer(d.answer); setSteps(d.steps); setFromCache(Boolean(d.cached)); setWarnings(d.warnings ?? []);
       const sum = (f: (t: Tokens) => number) => (d.steps as Step[]).reduce((n, s) => n + f(s.result.tokens), 0);
       await addDoc(collection(db!, "users", user!.uid, "runs"), { at: serverTimestamp(), agent, input: d.cached ? 0 : sum((t) => t.input), output: d.cached ? 0 : sum((t) => t.output), cached: d.cached ? 0 : sum((t) => t.cached), saved: d.cached ? d.savedTokens : 0 }).catch(() => undefined);
       void loadUsage(true);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { setErr(controller.signal.aborted ? "Run stopped." : (e as Error).message); } finally { setBusy(false); }
   }
 
   const footer = <footer>Sigma AI · Web + Android · Firebase Auth + Firestore · Cloudflare AI gateway</footer>;
@@ -191,7 +220,7 @@ export function App() {
         {tab === "run" && <>
           <Hero />
           <section className="stats">
-            <article className="panel"><Bot /><b>{AGENT_DEFS.length} specialist agents</b><small>Plus a three-stage pipeline</small></article>
+            <article className="panel"><Bot /><b>{AGENT_DEFS.length} specialist agents</b><small>Plus a team pipeline</small></article>
             <article className="panel"><Cpu /><b>{provs.length ? `${ready} of ${provs.length} providers ready` : "Providers"}</b><small>{provs.length ? "Keys held on the server" : provErr ? "Status unavailable" : "Checking…"}</small></article>
             <article className="panel"><Activity /><b>{tot.input + tot.output} tokens used</b><small>Last {runs.length} runs</small></article>
             <article className="panel"><Zap /><b>{tot.saved} tokens saved</b><small>By the response cache</small></article>
@@ -204,8 +233,8 @@ export function App() {
               {AGENT_DEFS.map((a) => (
                 <div className="agent" key={a.id}>
                   <Bot size={18} />
-                  <div className="grow"><b>{a.name}</b><small>{ROLE[a.id] ?? a.id} · {a.chain.map((c) => c.provider).join(" → ")} → any ready provider{IN_PIPELINE.includes(a.id) ? " · in pipeline" : ""}</small></div>
-                  <i>{provs.length === 0 ? "Unknown" : provs.some((p) => p.available > 0) ? "Ready" : "No keys"}</i>
+                  <div className="grow"><b>{a.name}</b><small>{ROLE[a.id] ?? a.id} · {a.models.join(" → ")}{IN_PIPELINE.includes(a.id) ? " · in pipeline" : ""}</small></div>
+                  <i>{provs.length === 0 ? "Unknown" : provs.some((p) => p.available > 0) ? "Ready" : provs.some((p) => p.configured) ? "Cooling down" : "No keys"}</i>
                 </div>
               ))}
               <h2 className="gap"><Clock size={17} /> Recent runs</h2>
@@ -224,10 +253,12 @@ export function App() {
               <label htmlFor="task">Task</label>
               <textarea id="task" value={task} onChange={(e) => setTask(e.target.value)} placeholder="What should your AI team accomplish?" />
               <button className="send" disabled={busy || !task.trim()} onClick={run}>{busy ? "Working…" : "Run task"} <Send size={16} /></button>
+              {busy && <button type="button" onClick={() => aborter.current?.abort()}>Stop</button>}
               <label>Workflow output</label>
+              {Object.keys(progress).length > 0 && <p className="mut" role="status">{Object.entries(progress).map(([id, s]) => `${id}: ${STAGE_MARK[s]}`).join(" · ")}{timing && ` · ${timing}`}</p>}
               <pre className="answer" aria-live="polite">{answer || (busy ? "Agents are working…" : "Results appear here.")}</pre>
               {warnings.length > 0 && <ul className="steps warn" role="status">{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
-              {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.provider} key {s.result.keyIndex + 1}, {s.result.tokens.input + s.result.tokens.output} tokens{s.result.tokens.cached ? `, ${s.result.tokens.cached} from provider cache` : ""}</li>)}{fromCache && <li>Served from response cache, no provider calls</li>}</ul>}
+              {steps.length > 0 && <ul className="steps">{steps.map((s, i) => <li key={i}><b>{s.agent}</b> via {s.result.model} on key {s.result.keyIndex + 1}, {s.result.tokens.input + s.result.tokens.output} tokens{s.result.tokens.cached ? `, ${s.result.tokens.cached} from provider cache` : ""}</li>)}{fromCache && <li>Served from response cache, no provider calls</li>}</ul>}
             </article>
           </section>
         </>}
@@ -235,7 +266,12 @@ export function App() {
         {tab === "keys" && <>
           <h2 className="sec gap">AI models &amp; providers</h2>
           <ProviderCards provs={provs} msg={provErr || "Loading…"} />
-          {provs.length > 0 && provs.every((p) => !p.configured) && <p role="alert" className="err">No provider keys are set on the server. Add ANTHROPIC_API_KEYS (or another *_API_KEYS variable) as Cloudflare Pages secrets, then redeploy.</p>}
+          <article className="panel">
+            <h2><Bot size={17} /> Model per agent</h2>
+            {AGENT_DEFS.map((a) => <div className="agent" key={a.id}><div className="grow"><b>{a.name}</b><small>{a.models.join(", then ")}</small></div></div>)}
+            <p className="mut">These are the built-in defaults. A server-side MODEL_* variable overrides them.</p>
+          </article>
+          {provs.length > 0 && provs.every((p) => !p.configured) && <p role="alert" className="err">No OpenRouter key is set on the server. Add OPENROUTER_API_KEYS as an encrypted Cloudflare Pages secret, then redeploy.</p>}
         </>}
 
         {tab === "usage" && <>

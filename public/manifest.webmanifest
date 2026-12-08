@@ -1,7 +1,7 @@
 {
   "name": "Sigma AI",
   "short_name": "Sigma AI",
-  "description": "Multi-agent AI workspace for Claude, OpenAI, Gemini, Grok, Perplexity and OpenRouter.",
+  "description": "Multi-agent AI workspace powered by OpenRouter.",
   "start_url": "/", "scope": "/", "display": "standalone",
   "background_color": "#020817", "theme_color": "#071a42",
   "icons": [
