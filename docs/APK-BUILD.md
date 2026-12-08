@@ -28,7 +28,7 @@ If any is missing, the run stops with a message naming what to add. The release 
 
 ## Native hardening (already on this branch)
 - HTTPS only: `usesCleartextTraffic="false"` plus `res/xml/network_security_config.xml`.
-- `allowBackup="false"`, so sign-in state is not copied into device backups.
+- `allowBackup="false"`, so on-device usage history is not copied into device backups.
 - Gradle heap raised to 2 GB with build caching on (`android/gradle.properties`).
 
 ## Lockfile note

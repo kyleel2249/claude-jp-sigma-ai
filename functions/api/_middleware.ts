@@ -1,13 +1,11 @@
-import { Env } from "../../src/server/state";
-
-const NATIVE_ORIGINS = ["https://localhost", "capacitor://localhost"];
+import { Env, NATIVE_ORIGINS } from "../../src/server/state";
 
 /** CORS for the Android app (Capacitor webview origin). The web app is same-origin and needs none. */
 export const onRequest: PagesFunction<Env> = async ({ request, next }) => {
   const origin = request.headers.get("origin") ?? "";
   const allowed = NATIVE_ORIGINS.includes(origin);
   const cors: Record<string, string> = allowed
-    ? { "access-control-allow-origin": origin, "access-control-allow-headers": "authorization, content-type", "access-control-allow-methods": "GET, POST, OPTIONS", vary: "origin" }
+    ? { "access-control-allow-origin": origin, "access-control-allow-headers": "content-type", "access-control-allow-methods": "GET, POST, OPTIONS", vary: "origin" }
     : {};
   if (request.method === "OPTIONS") return new Response(null, { status: allowed ? 204 : 403, headers: cors });
   const res = await next();

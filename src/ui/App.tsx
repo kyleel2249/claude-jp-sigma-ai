@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, User } from "firebase/auth";
-import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from "firebase/firestore";
-import { auth, configured, db } from "./firebase";
 import { useUpdate } from "./update";
 import { AGENTS as AGENT_DEFS } from "../shared/orchestrator";
 import { readSSE } from "../shared/sse";
-import { Activity, Bot, Clock, Cloud, Cpu, Grid, LogOut, Refresh, Send, Zap } from "./icons";
+import { addRun, clearRuns, loadRuns, Run } from "./history";
+import { Activity, Bot, Clock, Cloud, Cpu, Grid, Refresh, Send, Zap } from "./icons";
 
 type Tab = "run" | "keys" | "usage";
 type Mode = "team" | "single";
 interface Tokens { input: number; output: number; cached: number }
 interface Step { agent: string; result: { provider: string; keyIndex: number; model: string; tokens: Tokens } }
 interface Prov { provider: string; configured: boolean; size: number; available: number }
-interface Run { agent: string; input: number; output: number; cached: number; saved: number; at?: { toDate?: () => Date } }
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   { id: "run", label: "Dashboard", icon: <Grid size={16} /> },
@@ -24,15 +21,6 @@ const ROLE: Record<string, string> = { planner: "Planning", researcher: "Researc
 const IN_PIPELINE = ["planner", "researcher", "coder", "reviewer"];
 const PROV_NAME: Record<string, string> = { openrouter: "OpenRouter" };
 const STAGE_MARK = { start: "working", done: "done", failed: "failed" } as const;
-const AUTH_MSG: Record<string, string> = {
-  "auth/operation-not-allowed": "Email/Password sign-in isn't enabled in the Firebase console.",
-  "auth/network-request-failed": "Can't reach Firebase. Check your connection.",
-  "auth/invalid-api-key": "The Firebase API key is invalid.",
-  "auth/email-already-in-use": "That email already has an account. Sign in instead.",
-  "auth/weak-password": "Use a password of at least 6 characters.",
-  "auth/too-many-requests": "Too many attempts. Wait a moment and try again.",
-};
-
 function Hero() {
   return (
     <section className="hero">
@@ -62,10 +50,7 @@ function ProviderCards({ provs, msg }: { provs: Prov[]; msg: string }) {
 }
 
 export function App() {
-  const [user, setUser] = useState<User | null>(null);
   const [tab, setTab] = useState<Tab>("run");
-  const [email, setEmail] = useState("");
-  const [pw, setPw] = useState("");
   const [mode, setMode] = useState<Mode>("team");
   const [one, setOne] = useState("planner");
   const [task, setTask] = useState("");
@@ -75,7 +60,7 @@ export function App() {
   const [warnings, setWarnings] = useState<string[]>([]);
   const [provs, setProvs] = useState<Prov[]>([]);
   const [provErr, setProvErr] = useState("");
-  const [runs, setRuns] = useState<Run[]>([]);
+  const [runs, setRuns] = useState<Run[]>(() => loadRuns());
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<Record<string, keyof typeof STAGE_MARK>>({});
@@ -84,12 +69,11 @@ export function App() {
   const upd = useUpdate();
   const agent = mode === "team" ? "pipeline" : one;
 
-  useEffect(() => (auth ? onAuthStateChanged(auth, setUser) : undefined), []);
-  useEffect(() => { if (!user) return; void loadKeys(tab !== "keys"); void loadUsage(tab !== "usage"); }, [user, tab]);
+  useEffect(() => { void loadKeys(tab !== "keys"); }, [tab]);
 
   const send = async (path: string, init?: RequestInit) => {
     try {
-      return await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json", authorization: `Bearer ${await user!.getIdToken()}` } });
+      return await fetch(`${import.meta.env.VITE_API_BASE ?? ""}${path}`, { ...init, headers: { "content-type": "application/json" } });
     } catch { throw new Error("Can't reach the server. Check your connection."); }
   };
   const readReply = async (res: Response) => {
@@ -100,7 +84,7 @@ export function App() {
     }
     return data;
   };
-  const authed = async (path: string, init?: RequestInit) => readReply(await send(path, init));
+  const getJson = async (path: string) => readReply(await send(path));
   /** Runs a task, showing stages and the answer as they arrive. Returns the final result. */
   const streamRun = async (signal: AbortSignal) => {
     const started = performance.now();
@@ -124,21 +108,8 @@ export function App() {
   /** quiet = background refresh for the dashboard: failures show in the panel, not the error banner. */
   async function loadKeys(quiet = false) {
     if (!quiet) setErr("");
-    try { setProvs((await authed("/api/status")).providers); setProvErr(""); }
+    try { setProvs((await getJson("/api/status")).providers); setProvErr(""); }
     catch (e) { setProvErr((e as Error).message); if (!quiet) setErr((e as Error).message); }
-  }
-  async function loadUsage(quiet = false) {
-    if (!quiet) setErr("");
-    try { const snap = await getDocs(query(collection(db!, "users", user!.uid, "runs"), orderBy("at", "desc"), limit(50))); setRuns(snap.docs.map((d) => d.data() as Run)); }
-    catch { if (!quiet) setErr("Couldn't load usage. Try again."); }
-  }
-
-  if (!configured || !auth) return <main className="content"><h1>Sigma AI</h1><p role="alert" className="err">Firebase isn't configured. Copy .env.example to .env and set the VITE_FIREBASE_* values.</p></main>;
-
-  async function sign(kind: "in" | "up") {
-    setErr("");
-    try { await (kind === "in" ? signInWithEmailAndPassword : createUserWithEmailAndPassword)(auth!, email, pw); }
-    catch (e) { setErr(AUTH_MSG[(e as { code?: string }).code ?? ""] ?? "Couldn't sign you in. Check your email and password."); }
   }
   async function run() {
     if (!task.trim()) { setErr("Enter a task"); return; }
@@ -149,40 +120,11 @@ export function App() {
       const d = await streamRun(controller.signal);
       setAnswer(d.answer); setSteps(d.steps); setFromCache(Boolean(d.cached)); setWarnings(d.warnings ?? []);
       const sum = (f: (t: Tokens) => number) => (d.steps as Step[]).reduce((n, s) => n + f(s.result.tokens), 0);
-      await addDoc(collection(db!, "users", user!.uid, "runs"), { at: serverTimestamp(), agent, input: d.cached ? 0 : sum((t) => t.input), output: d.cached ? 0 : sum((t) => t.output), cached: d.cached ? 0 : sum((t) => t.cached), saved: d.cached ? d.savedTokens : 0 }).catch(() => undefined);
-      void loadUsage(true);
+      setRuns((previous) => addRun(previous, { at: Date.now(), agent, input: d.cached ? 0 : sum((t) => t.input), output: d.cached ? 0 : sum((t) => t.output), cached: d.cached ? 0 : sum((t) => t.cached), saved: d.cached ? d.savedTokens : 0 }));
     } catch (e) { setErr(controller.signal.aborted ? "Run stopped." : (e as Error).message); } finally { setBusy(false); }
   }
 
-  const footer = <footer>Sigma AI · Web + Android · Firebase Auth + Firestore · Cloudflare AI gateway</footer>;
-
-  if (!user) return (
-    <div className="layout">
-      <aside className="side">
-        <div className="brand"><Cpu size={28} /><b>Sigma AI</b></div>
-        <div className="infra"><span className="cap">Infrastructure</span><span><Cloud size={15} /> Firebase + Cloudflare</span></div>
-      </aside>
-      <main className="content">
-        <header className="top"><span>Workspace / Sign in</span><small className="st off">● Sign-in required</small></header>
-        <Hero />
-        <section className="work one">
-          <article className="panel">
-            <h2>Firebase Authentication</h2>
-            <p className="mut">Sign in with your email and password, or create an account.</p>
-            <form onSubmit={(e) => { e.preventDefault(); void sign("in"); }}>
-              <label htmlFor="em">Email</label>
-              <input id="em" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" placeholder="Email address" />
-              <label htmlFor="pw">Password</label>
-              <input id="pw" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" placeholder="Password (6+ characters)" />
-              {err && <p role="alert" className="err">{err}</p>}
-              <div className="row"><button type="submit" className="send">Sign in</button><button type="button" onClick={() => void sign("up")}>Create account</button></div>
-            </form>
-          </article>
-        </section>
-        {footer}
-      </main>
-    </div>
-  );
+  const footer = <footer>Sigma AI · Web + Android · Cloudflare AI gateway</footer>;
 
   const tot = runs.reduce((a, r) => ({ input: a.input + r.input, output: a.output + r.output, cached: a.cached + r.cached, saved: a.saved + r.saved }), { input: 0, output: 0, cached: 0, saved: 0 });
   const ready = provs.filter((p) => p.configured).length;
@@ -190,7 +132,7 @@ export function App() {
   const runList = (n: number) => runs.slice(0, n).map((r, i) => (
     <div className="agent" key={i}>
       <Clock size={16} />
-      <div className="grow"><b>{r.agent}</b><small>{r.at?.toDate?.().toLocaleString() ?? "just now"}</small></div>
+      <div className="grow"><b>{r.agent}</b><small>{new Date(r.at).toLocaleString()}</small></div>
       <small>{r.input + r.output} tokens{r.saved ? `, ${r.saved} saved` : ""}</small>
     </div>
   ));
@@ -203,15 +145,13 @@ export function App() {
         <nav aria-label="Sections" className="navlist">
           {TABS.map((t) => <button key={t.id} aria-current={tab === t.id ? "page" : undefined} className={tab === t.id ? "nav on" : "nav"} onClick={() => { setErr(""); setTab(t.id); }}>{t.icon}{t.label}</button>)}
         </nav>
-        <div className="infra"><span className="cap">Infrastructure</span><span><Cloud size={15} /> Firebase + Cloudflare</span></div>
+        <div className="infra"><span className="cap">Infrastructure</span><span><Cloud size={15} /> Cloudflare + OpenRouter</span></div>
       </aside>
       <main className="content">
         <header className="top">
           <span>Workspace / {tabLabel}</span>
           <div className="right">
-            <small className="st">● Authenticated</small>
             <button onClick={() => upd.check(true)} disabled={upd.state === "checking"}><Refresh size={14} />{upd.state === "checking" ? "Checking…" : upd.state === "current" ? "Up to date" : upd.state === "error" ? "Check failed, retry" : "Check for updates"}</button>
-            <button onClick={() => signOut(auth!)}><LogOut size={14} /> Sign out</button>
           </div>
         </header>
         {upd.state === "available" && <div className="banner" role="status"><span>A new version is available.</span><button onClick={upd.apply}>Update now</button></div>}
@@ -283,6 +223,8 @@ export function App() {
           </section>
           <article className="panel">
             <h2><Clock size={17} /> Recent runs</h2>
+            <p className="mut">Saved on this device only.</p>
+            {runs.length > 0 && <button type="button" onClick={() => { if (window.confirm("Clear the usage history on this device?")) setRuns(clearRuns()); }}>Clear history</button>}
             {runs.length === 0 ? <p className="mut">Run a task to see usage here.</p> : runList(50)}
           </article>
         </>}

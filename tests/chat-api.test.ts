@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/server/state", async (orig) => ({ ...(await orig<typeof import("../src/server/state")>()), authenticate: async () => "user-1" }));
 vi.spyOn(console, "warn").mockImplementation(() => {});
 vi.spyOn(console, "error").mockImplementation(() => {});
 
-/** The /api/chat handler end to end, with only auth and the upstream network faked. */
+/** The /api/chat handler end to end, with only the upstream network faked. */
 const post = async (task: string, env: Record<string, string>) => {
   const { onRequestPost } = await import("../functions/api/chat");
-  const request = new Request("https://x/api/chat", { method: "POST", body: JSON.stringify({ task, agent: "pipeline" }) });
+  const request = new Request("https://x/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ task, agent: "pipeline" }) });
   const res = await onRequestPost({ request, env } as never);
   return { status: res.status, body: (await res.json()) as any };
 };
@@ -35,7 +34,7 @@ describe("/api/chat with an unfunded OpenRouter key and no Claude key", () => {
 describe("/api/chat streaming", () => {
   const events = async (task: string, env: Record<string, string>) => {
     const { onRequestPost } = await import("../functions/api/chat");
-    const request = new Request("https://x/api/chat", { method: "POST", body: JSON.stringify({ task, agent: "planner", stream: true }) });
+    const request = new Request("https://x/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ task, agent: "planner", stream: true }) });
     const res = await onRequestPost({ request, env } as never);
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     return (await res.text()).split("\n\n").filter(Boolean).map((l) => JSON.parse(l.slice(6)));

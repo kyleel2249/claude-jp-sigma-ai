@@ -1,12 +1,8 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
 import { KeyPool, modelOverridesFromEnv, poolsFromEnv } from "../shared/keypool";
 import { ProviderId } from "../shared/types";
 import { ResponseCache } from "../shared/tokens";
 interface KVNamespace { get(key: string): Promise<string | null>; put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void> }
-export interface Env { FIREBASE_PROJECT_ID?: string; RATE_LIMIT_KV?: KVNamespace; [k: string]: any }
-const DEFAULT_PROJECT_ID = "jp-sigma-ai";
-export const projectId = (env: Env) => env.FIREBASE_PROJECT_ID?.trim() || DEFAULT_PROJECT_ID;
-const JWKS = createRemoteJWKSet(new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"));
+export interface Env { RATE_LIMIT_KV?: KVNamespace; [k: string]: any }
 let pools: Partial<Record<ProviderId, KeyPool>> | undefined;
 const hits = new Map<string, { n: number; t: number }>();
 export const cache = new ResponseCache<{ answer: string; steps: unknown[]; warnings: string[]; tokens: number }>();
@@ -15,13 +11,15 @@ export const getPools = (env: Env) => (pools ??= poolsFromEnv(env as Record<stri
 export const runOptions = (env: Env) => ({ freeFallback: String(env.OPENROUTER_FREE_FALLBACK ?? "").trim().toLowerCase() !== "off" });
 export const getModels = (env: Env) => modelOverridesFromEnv(env as Record<string, string | undefined>);
 export const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-export async function authenticate(request: Request, env: Env): Promise<string | null> {
-  const token = request.headers.get("authorization")?.replace(/^Bearer /, "");
-  if (!token) return null;
-  const id = projectId(env);
-  try { const { payload } = await jwtVerify(token, JWKS, { issuer: `https://securetoken.google.com/${id}`, audience: id }); return typeof payload.sub === "string" && payload.sub ? payload.sub : null; }
-  catch { return null; }
+/** Origins of the Android app's webview. */
+export const NATIVE_ORIGINS = ["https://localhost", "capacitor://localhost"];
+/** There is no sign-in, so this only stops other websites using a visitor's browser to call the API. It is not access control. */
+export function allowedOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  return !origin || origin === new URL(request.url).origin || NATIVE_ORIGINS.includes(origin);
 }
+/** Rate-limit bucket. Cloudflare sets this header itself, so a caller cannot choose it. */
+export const clientId = (request: Request) => request.headers.get("cf-connecting-ip") ?? "local";
 export function rateLimited(uid: string, limit = 20, now = Date.now()) {
   if (hits.size > 5000) for (const [k, v] of hits) if (now - v.t >= 60_000) hits.delete(k);
   const h = hits.get(uid);

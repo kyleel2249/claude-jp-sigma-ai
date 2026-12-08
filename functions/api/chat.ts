@@ -1,11 +1,12 @@
 import { AGENTS, caveats, PipelineEvent, runAgent, runPipeline } from "../../src/shared/orchestrator";
-import { authenticate, cache, enforceRateLimit, Env, getModels, getPools, json, runOptions } from "../../src/server/state";
+import { allowedOrigin, cache, clientId, enforceRateLimit, Env, getModels, getPools, json, runOptions } from "../../src/server/state";
 type Result = { warnings: string[]; incomplete?: boolean; answer: string; steps: { agent: string; result: { tokens: { input: number; output: number } } }[] };
 const total = (r: Result) => r.steps.reduce((n, s) => n + s.result.tokens.input + s.result.tokens.output, 0);
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const uid = await authenticate(request, env);
-  if (!uid) return json({ error: "Sign in required" }, 401);
-  if (await enforceRateLimit(uid, env)) return json({ error: "Too many requests. Try again shortly.", code: "rate_limited" }, 429);
+  if (!allowedOrigin(request)) return json({ error: "This origin is not allowed" }, 403);
+  if (!request.headers.get("content-type")?.startsWith("application/json")) return json({ error: "Send the request as application/json" }, 415);
+  const client = clientId(request);
+  if (await enforceRateLimit(client, env)) return json({ error: "Too many requests. Try again shortly.", code: "rate_limited" }, 429);
   if (Number(request.headers.get("content-length") ?? 0) > 32_768) return json({ error: "Request body is too large" }, 413);
   const body = (await request.json().catch(() => null)) as { task?: unknown; agent?: unknown; stream?: unknown } | null;
   const task = typeof body?.task === "string" ? body.task.trim() : "";
@@ -13,7 +14,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const agentId = typeof body?.agent === "string" ? body.agent : "pipeline";
   if (agentId !== "pipeline" && !AGENTS.some((a) => a.id === agentId)) return json({ error: "Unknown agent" }, 400);
   const stream = body?.stream === true;
-  const key = `${uid}|${agentId}|${task}`; const hit = cache.get(key);
+  const key = `${client}|${agentId}|${task}`; const hit = cache.get(key);
   if (hit) {
     const cached = { answer: hit.answer, steps: hit.steps, warnings: hit.warnings, cached: true, savedTokens: hit.tokens };
     return stream ? sse(async (send) => send({ type: "done", ...cached })) : json(cached);
@@ -38,7 +39,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     return { ...out, cached: false };
   };
   const failure = (e: unknown) => {
-    const msg = (e as Error).message; console.error(JSON.stringify({ evt: "agent_failure", uid, msg }));
+    const msg = (e as Error).message; console.error(JSON.stringify({ evt: "agent_failure", msg }));
     return { error: "The agents couldn't complete that request.", detail: msg.slice(0, 700) };
   };
 

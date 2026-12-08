@@ -16,6 +16,6 @@ export default defineConfig({
   define: { __BUILD_ID__: JSON.stringify(buildId) },
   build: {
     outDir: "dist",
-    rollupOptions: { output: { manualChunks: { firebase: ["firebase/app", "firebase/auth", "firebase/firestore"], react: ["react", "react-dom"] } } },
+    rollupOptions: { output: { manualChunks: { react: ["react", "react-dom"] } } },
   },
 });

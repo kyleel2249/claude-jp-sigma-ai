@@ -11,8 +11,6 @@
     "cap:sync": "npm run build && cap sync android"
   },
   "dependencies": {
-    "firebase": "^13.4.0",
-    "jose": "^5.9.6",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -28,8 +26,5 @@
     "typescript": "^5.6.3",
     "vite": "^6.4.6",
     "vitest": "^4.1.12"
-  },
-  "overrides": {
-    "@grpc/grpc-js": "^1.14.1"
   }
 }

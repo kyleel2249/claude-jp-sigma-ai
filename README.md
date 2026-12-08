@@ -4,10 +4,13 @@ Multi-agent AI console. Every model call goes through [OpenRouter](https://openr
 
 ## Architecture
 - `src/shared`: the OpenRouter client, stream parser, key pool and Planner / Researcher / Coder / Reviewer agents.
-- `functions/api/chat.ts`: Cloudflare Pages API, Firebase ID-token verification, input limits, request throttling and orchestration.
+- `functions/api/chat.ts`: Cloudflare Pages API, origin and input checks (no sign-in), per-address request throttling and orchestration.
 - `functions/api/health.ts`: public configuration/readiness probe (never returns secrets).
 - `src/ui`: React web console and Capacitor Android client.
-- Firestore stores per-user usage history; rules prevent cross-user access and mutation of usage records.
+- Usage history is stored in the browser or app (`src/ui/history.ts`), so it does not sync between devices.
+
+## Access
+**There is no sign-in.** Anyone who knows the site address can run tasks on your OpenRouter credit. Set a spending limit on the OpenRouter key. The origin check and the per-address rate limit reduce abuse but are not access control. To restrict the site later, put Cloudflare Access in front of it.
 
 ## Pipeline
 Planner and Researcher run in parallel -> Coder (for implementation / software tasks) -> Reviewer. Research-only requests avoid unnecessary coding cost. The Reviewer is an independent quality gate, and its answer streams to the screen as it is written. Research prompts prohibit fabricated sources; live web search comes from `perplexity/sonar`, and the app warns when another model served research.
@@ -37,24 +40,22 @@ Free hosts may log prompts; set `OPENROUTER_FREE_FALLBACK=off` to disable that s
 ## Run and validate
 ```sh
 npm ci
-cp .env.example .env # set VITE_FIREBASE_* values
 npm test
 npm run typecheck
 npm run build
 ```
 
 ## Deployment
-1. Firebase: enable Email/Password Authentication and deploy `firestore.rules`.
-2. Cloudflare Pages: build `npm run build`, output `dist`, and configure private `OPENROUTER_API_KEYS` and `FIREBASE_PROJECT_ID` as encrypted secrets. Never use VITE_ for secrets.
-3. Optional shared throttling: create a Cloudflare KV namespace and bind it as `RATE_LIMIT_KV` in both Pages production and preview environments. The API uses a 20-request / 60-second per-authenticated-user fixed window. KV is eventually consistent and increments are not atomic, so this is best-effort abuse protection, not a strict financial quota. For strict high-scale limits, use a separately deployed Durable Object and bind it to Pages; Pages cannot define and deploy a Durable Object class itself.
-4. Cloudflare Pages owns `/api/*`; Firebase Hosting is configured only for SPA fallback and no longer contains an invalid placeholder external rewrite.
-5. Android: run `npm run cap:sync`. Production signing requires your own keystore and secrets; the repository does not contain signing credentials.
+1. Cloudflare Pages: build `npm run build`, output `dist`, and configure private `OPENROUTER_API_KEYS` as an encrypted secret. Never use VITE_ for secrets.
+2. Optional shared throttling: create a Cloudflare KV namespace and bind it as `RATE_LIMIT_KV` in both Pages production and preview environments. The API uses a 20-request / 60-second per-IP-address fixed window. KV is eventually consistent and increments are not atomic, so this is best-effort abuse protection, not a strict financial quota. For strict high-scale limits, use a separately deployed Durable Object and bind it to Pages; Pages cannot define and deploy a Durable Object class itself.
+3. Cloudflare Pages owns `/api/*`; Firebase Hosting is configured only for SPA fallback and no longer contains an invalid placeholder external rewrite.
+4. Android: run `npm run cap:sync`. Production signing requires your own keystore and secrets; the repository does not contain signing credentials.
 
 ## Resilience and cost controls
-Non-streamed requests time out after 90 seconds; streamed ones after 45 seconds of silence or 180 seconds in total. Upstream errors are sanitized, and invalid/empty JSON responses trigger fallback. Token counts use provider-reported usage when available. Character-based token estimates are approximate and must not be used as billing guarantees. Set a spending limit on the OpenRouter key; per-user monthly budget enforcement and exact billing reconciliation still require a persistent usage ledger and OpenRouter billing integration.
+Non-streamed requests time out after 90 seconds; streamed ones after 45 seconds of silence or 180 seconds in total. Upstream errors are sanitized, and invalid/empty JSON responses trigger fallback. Token counts use provider-reported usage when available. Character-based token estimates are approximate and must not be used as billing guarantees. Set a spending limit on the OpenRouter key; monthly budget enforcement and exact billing reconciliation still require a persistent usage ledger and OpenRouter billing integration.
 
 ## Branding
 `public/favicon.svg` and the PWA manifest carry the Sigma mark. Run `python3 scripts/generate-brand-assets.py` (requires Pillow) to regenerate PNG/ICO and Android launcher/splash resources. Commit generated raster resources when preparing a new APK.
 
 ## Verification boundary
-CI verifies type safety, unit tests and production build. Live OpenRouter calls, deployed Cloudflare bindings, Firebase authentication, Firestore rules and Android release signing require corresponding external accounts and secrets. A successful CI run does not prove those production integrations.
+CI verifies type safety, unit tests and production build. Live OpenRouter calls, deployed Cloudflare bindings, and Android release signing require corresponding external accounts and secrets. A successful CI run does not prove those production integrations.
